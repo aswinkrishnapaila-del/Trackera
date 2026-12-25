@@ -36,13 +36,19 @@ describe("App routing and role integration", () => {
     ).toBeInTheDocument()
   })
 
-  it("supports Demo as Student -> /student, blocks /admin, and supports sign out", async () => {
-    renderRouterAt("/student/events")
+  it("supports Demo as Student -> /student, blocks /admin for students, and supports sign out", async () => {
+    const studentSession = renderRouterAt("/student/events")
 
     fireEvent.click(
       await screen.findByRole("button", { name: /demo as student/i })
     )
 
+    expect(
+      await screen.findByRole("heading", { name: /student portal/i })
+    ).toBeInTheDocument()
+    studentSession.unmount()
+
+    const blockedAdmin = renderRouterAt("/admin")
     expect(
       await screen.findByRole("heading", { name: /student portal/i })
     ).toBeInTheDocument()
@@ -53,9 +59,10 @@ describe("App routing and role integration", () => {
         screen.getByRole("button", { name: /^sign in$/i })
       ).toBeInTheDocument()
     })
+    blockedAdmin.unmount()
   })
 
-  it("enforces role separation between /student and /admin", async () => {
+  it("blocks /student for institutions and redirects to /admin", async () => {
     const first = renderRouterAt("/login")
     fireEvent.click(
       await screen.findByRole("button", { name: /demo as institution/i })

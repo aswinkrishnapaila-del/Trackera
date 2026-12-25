@@ -15,7 +15,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import { Toaster } from "@/components/ui/sonner"
 import { AuthProvider, useAuth } from "@/context/AuthContext"
@@ -120,7 +119,6 @@ function RolePortalPlaceholder({
               </Button>
             ) : null}
           </div>
-          <CardTitle className="sr-only">{title}</CardTitle>
         </CardContent>
       </Card>
     </main>

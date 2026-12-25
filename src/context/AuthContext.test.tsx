@@ -140,7 +140,7 @@ describe("AuthContext (live mode)", () => {
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "test-anon-key")
   })
 
-  it("rejects switchMockRole and resolves role from Supabase profiles table on auth change", async () => {
+  it("rejects switchMockRole, resolves role from profiles table, and skips redundant query on TOKEN_REFRESHED", async () => {
     let authCallback:
       ((event: AuthChangeEvent, session: Session | null) => void) | null = null
     const unsubscribe = vi.fn()
@@ -201,13 +201,6 @@ describe("AuthContext (live mode)", () => {
     })
 
     await waitFor(() => expect(result.current.loading).toBe(false))
-
-    act(() => {
-      authCallback?.("TOKEN_REFRESHED", {
-        user: { ...liveUser },
-      } as Session)
-    })
-    expect(result.current.loading).toBe(false)
     expect(from).toHaveBeenCalledWith("profiles")
     expect(eq).toHaveBeenCalledWith("id", "live-user-1")
     expect(result.current.profile).toEqual({
@@ -217,6 +210,14 @@ describe("AuthContext (live mode)", () => {
       role: "institution",
       institution_name: "Northbridge Events",
     })
+
+    act(() => {
+      authCallback?.("TOKEN_REFRESHED", {
+        user: { ...liveUser },
+      } as Session)
+    })
+    expect(result.current.loading).toBe(false)
+    expect(maybeSingle).toHaveBeenCalledTimes(1)
 
     await act(async () => {
       await result.current.signOut()
@@ -234,11 +235,177 @@ describe("AuthContext (live mode)", () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
 
-  it("passes signup metadata to Supabase and surfaces email confirmation status", async () => {
-    const signUp = vi.fn().mockResolvedValue({
-      data: { user: createFakeUser(), session: null },
-      error: null,
+  it("never elevates to institution via user_metadata when profiles query errors or row has invalid role", async () => {
+    let authCallback:
+      ((event: AuthChangeEvent, session: Session | null) => void) | null = null
+    const maybeSingle = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: null,
+        error: new Error("RLS denied"),
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: "live-user-2",
+          email: "spoof2@northbridge.edu",
+          full_name: "Pending Admin",
+          role: "pending",
+        },
+        error: null,
+      })
+    const eq = vi.fn(() => ({ maybeSingle }))
+    const select = vi.fn(() => ({ eq }))
+    const from = vi.fn(() => ({ select }))
+
+    vi.doMock("@/lib/supabase", () => ({
+      supabase: {
+        auth: {
+          onAuthStateChange: vi.fn((cb) => {
+            authCallback = cb
+            return { data: { subscription: { unsubscribe: vi.fn() } } }
+          }),
+          signInWithPassword: vi.fn(),
+          signUp: vi.fn(),
+          signOut: vi.fn().mockResolvedValue({ error: null }),
+        },
+        from,
+      },
+    }))
+
+    const { AuthProvider, useAuth } = await import("@/context/AuthContext")
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await waitFor(() => expect(authCallback).not.toBeNull())
+
+    act(() => {
+      authCallback?.("SIGNED_IN", {
+        user: createFakeUser({
+          id: "live-user-1",
+          user_metadata: {
+            role: "institution",
+            institution_name: "Spoofed Club",
+          },
+        }),
+      } as Session)
     })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.profile).toBeNull()
+
+    act(() => {
+      authCallback?.("SIGNED_IN", {
+        user: createFakeUser({
+          id: "live-user-2",
+          user_metadata: {
+            role: "institution",
+            institution_name: "Spoofed Club",
+          },
+        }),
+      } as Session)
+    })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.profile).toBeNull()
+  })
+
+  it("ignores stale in-flight profile fetch after rapid sign-out or user switch", async () => {
+    let authCallback:
+      ((event: AuthChangeEvent, session: Session | null) => void) | null = null
+    type ProfileQueryResult = {
+      data: Record<string, unknown> | null
+      error: Error | null
+    }
+    const resolvers: Array<(value: ProfileQueryResult) => void> = []
+    const maybeSingle = vi.fn(
+      () =>
+        new Promise<ProfileQueryResult>((resolve) => {
+          resolvers.push(resolve)
+        })
+    )
+    const eq = vi.fn(() => ({ maybeSingle }))
+    const select = vi.fn(() => ({ eq }))
+    const from = vi.fn(() => ({ select }))
+
+    vi.doMock("@/lib/supabase", () => ({
+      supabase: {
+        auth: {
+          onAuthStateChange: vi.fn((cb) => {
+            authCallback = cb
+            return { data: { subscription: { unsubscribe: vi.fn() } } }
+          }),
+          signInWithPassword: vi.fn(),
+          signUp: vi.fn(),
+          signOut: vi.fn().mockResolvedValue({ error: null }),
+        },
+        from,
+      },
+    }))
+
+    const { AuthProvider, useAuth } = await import("@/context/AuthContext")
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider })
+    await waitFor(() => expect(authCallback).not.toBeNull())
+
+    act(() => {
+      authCallback?.("SIGNED_IN", {
+        user: createFakeUser({ id: "user-a", email: "a@northbridge.edu" }),
+      } as Session)
+    })
+    await waitFor(() => expect(resolvers).toHaveLength(1))
+
+    act(() => {
+      authCallback?.("SIGNED_IN", {
+        user: createFakeUser({ id: "user-b", email: "b@northbridge.edu" }),
+      } as Session)
+    })
+    await waitFor(() => expect(resolvers).toHaveLength(2))
+
+    await act(async () => {
+      resolvers[1]({
+        data: {
+          id: "user-b",
+          email: "b@northbridge.edu",
+          full_name: "User B",
+          role: "institution",
+        },
+        error: null,
+      })
+    })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.profile?.id).toBe("user-b")
+
+    await act(async () => {
+      resolvers[0]({
+        data: {
+          id: "user-a",
+          email: "a@northbridge.edu",
+          full_name: "Stale User A",
+          role: "student",
+        },
+        error: null,
+      })
+    })
+    expect(result.current.profile?.id).toBe("user-b")
+
+    act(() => {
+      authCallback?.("SIGNED_OUT", null)
+    })
+    expect(result.current.user).toBeNull()
+    expect(result.current.profile).toBeNull()
+  })
+
+  it("passes signup metadata to Supabase, upserts immediate session profiles, and surfaces confirmation state", async () => {
+    const upsert = vi.fn().mockResolvedValue({ error: null })
+    const from = vi.fn(() => ({ upsert }))
+    const signUp = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: { user: createFakeUser(), session: null },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          user: createFakeUser({ id: "live-user-2" }),
+          session: { user: createFakeUser({ id: "live-user-2" }) },
+        },
+        error: null,
+      })
     const signInWithPassword = vi.fn().mockResolvedValue({
       data: { user: createFakeUser(), session: { user: createFakeUser() } },
       error: null,
@@ -255,7 +422,7 @@ describe("AuthContext (live mode)", () => {
           signUp,
           signOut: vi.fn().mockResolvedValue({ error: null }),
         },
-        from: vi.fn(),
+        from,
       },
     }))
 
@@ -286,6 +453,24 @@ describe("AuthContext (live mode)", () => {
           department: "Biotechnology",
         },
       },
+    })
+
+    await act(async () => {
+      signUpResult = await result.current.signUp({
+        role: "student",
+        full_name: "Priya Nair",
+        department: "Biotechnology",
+        email: "priya2@northbridge.edu",
+        password: "password123",
+      })
+    })
+    expect(signUpResult).toEqual({ requiresEmailConfirmation: false })
+    expect(upsert).toHaveBeenCalledWith({
+      id: "live-user-2",
+      email: "priya2@northbridge.edu",
+      full_name: "Priya Nair",
+      role: "student",
+      department: "Biotechnology",
     })
 
     await act(async () => {

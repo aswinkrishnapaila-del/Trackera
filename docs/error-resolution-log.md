@@ -8,7 +8,7 @@ This document records every error encountered during project setup, the foundati
 - **What occurred:** Running `pnpm add` in `f:\trackera` failed during package linking with:
   `Failed to create symlink at "F:\trackera\node_modules\.pnpm\...": Incorrect function. (os error 1)`
 - **Why:** Drive `F:` is formatted as `exFAT`, which does not support symlinks or NTFS junctions used by pnpm's default `isolated` node_modules layout. Additionally, `pnpm` v12 ignored `node-linker=hoisted` inside `.npmrc`.
-- **Solution:** Configured `nodeLinker: hoisted` directly in [pnpm-workspace.yaml](../../pnpm-workspace.yaml) (`pnpm config set --location project nodeLinker hoisted`), cleared the partial `node_modules` directory, and reinstalled packages cleanly.
+- **Solution:** Configured `nodeLinker: hoisted` directly in [pnpm-workspace.yaml](../pnpm-workspace.yaml) (`pnpm config set --location project nodeLinker hoisted`), cleared the partial `node_modules` directory, and reinstalled packages cleanly.
 
 ---
 
@@ -54,7 +54,7 @@ This document records every error encountered during project setup, the foundati
 ## 7. `AuthContext` Async Listener Timing & `TOKEN_REFRESHED` Flash
 - **What occurred:** `AuthContext.test.tsx` timed out at `loading === true` when invoking the mocked `onAuthStateChange` callback immediately after `renderHook`, and `AuthProvider` risked flashing `loading = true` during background `TOKEN_REFRESHED` events.
 - **Why:** Lazy `await import("@/lib/supabase")` registers `onAuthStateChange` asynchronously on a microtask, and `useEffect` depending on the full `session.user` object reference re-triggers loading whenever Supabase refreshes tokens and allocates a new user object.
-- **Solution:** Tracked `liveUser?.id` in [src/context/AuthContext.tsx](../src/context/AuthContext.tsx) while skipping `setProfileLoading(true)` when `liveProfile?.id === liveUserId`, and waited for `onAuthStateChange` registration in [src/context/AuthContext.test.tsx](../src/context/AuthContext.test.tsx).
+- **Solution:** Stored profile resolution in `{ userId, profile, loaded }` (`profileState`) plus a `loadedUserIdRef` guard in [src/context/AuthContext.tsx](../src/context/AuthContext.tsx) so `TOKEN_REFRESHED` skips redundant profile fetches and never flashes `loading = true`, and waited for `onAuthStateChange` registration in [src/context/AuthContext.test.tsx](../src/context/AuthContext.test.tsx).
 
 ---
 
@@ -76,6 +76,13 @@ This document records every error encountered during project setup, the foundati
 - **What occurred:** Tests in `AuthPage.test.tsx` that performed Student Sign Up or `"Demo as Student"` and then queried Institution controls on the same render failed because `AuthPage` had already navigated to `/student`.
 - **Why:** Two mutually exclusive navigation flows were tested sequentially inside one `MemoryRouter` render.
 - **Solution:** Split Student and Institution sign-up/demo assertions into isolated tests in [src/pages/AuthPage.test.tsx](../src/pages/AuthPage.test.tsx).
+
+---
+
+## 12. Review Findings: Metadata Role Guard, Async Alert Focus, and Redirect Preservation
+- **What occurred:** Whole-branch code review (`Auth & Routing Code Reviewer` + `CodeRabbit`) flagged that `AuthContext` fell back to client-writable `user_metadata.role` (potentially `"institution"`) on `profiles` query errors or invalid rows, `AuthPage` called `errorBannerRef.current?.focus()` before async alert mounting and lacked a recovery card when `user && !profile`, and `safeDestination` dropped query strings and fragments.
+- **Why:** Metadata fallback did not distinguish missing rows (`data === null`) from error/invalid rows, `focus()` ran before React committed the alert banner, and `safeDestination` checked `from.pathname` alone.
+- **Solution:** Restricted metadata fallback in [src/context/AuthContext.tsx](../src/context/AuthContext.tsx) to `"student"` when `!error && data === null`, added `useEffect` post-render alert focus, field-edit error clearing, radio-group arrow-key navigation, full `pathname + search + hash` redirect preservation, and a `user && !profile` Sign Out card in [src/pages/AuthPage.tsx](../src/pages/AuthPage.tsx).
 
 ---
 

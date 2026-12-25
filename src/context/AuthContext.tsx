@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react"
@@ -126,29 +127,25 @@ function normalizeProfileRow(row: unknown, fallbackUser: User): Profile | null {
 
 function profileFromUserMetadata(user: User): Profile | null {
   const meta = user.user_metadata as Record<string, unknown> | undefined
-  if (!meta || !isUserRole(meta.role)) {
+  // Only allow safe student-role fallback from client-writable metadata when no profile row exists yet.
+  if (!meta || meta.role !== "student") {
     return null
   }
 
   const email = user.email ?? ""
-  const institutionName =
-    typeof meta.institution_name === "string"
-      ? meta.institution_name
-      : undefined
   const fullName =
     typeof meta.full_name === "string" && meta.full_name.trim()
       ? meta.full_name
-      : institutionName?.trim() || email
+      : email
 
   return {
     id: user.id,
     email,
     full_name: fullName,
-    role: meta.role,
+    role: "student",
     ...(typeof meta.department === "string" && meta.department
       ? { department: meta.department }
       : {}),
-    ...(institutionName ? { institution_name: institutionName } : {}),
   }
 }
 
@@ -174,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     profile: Profile | null
     loaded: boolean
   }>({ userId: null, profile: null, loaded: false })
+  const loadedUserIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (mockMode) {
@@ -197,6 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
             setSession(nextSession)
             if (!nextSession?.user) {
+              loadedUserIdRef.current = null
               setProfileState({ userId: null, profile: null, loaded: true })
             }
             setAuthInitialized(true)
@@ -226,8 +225,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    let cancelled = false
     const targetUser = liveUser
+    if (loadedUserIdRef.current === targetUser.id) {
+      return
+    }
+
+    let cancelled = false
 
     void (async () => {
       let resolved: Profile | null = null
@@ -245,20 +248,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (error) {
           console.error("Failed to fetch user profile:", error)
-          resolved = profileFromUserMetadata(targetUser)
+          resolved = null
+        } else if (data !== null) {
+          resolved = normalizeProfileRow(data, targetUser)
         } else {
-          resolved =
-            normalizeProfileRow(data, targetUser) ??
-            profileFromUserMetadata(targetUser)
+          resolved = profileFromUserMetadata(targetUser)
         }
       } catch (error) {
         if (!cancelled) {
           console.error("Unexpected error resolving user profile:", error)
-          resolved = profileFromUserMetadata(targetUser)
+          resolved = null
         }
       }
 
       if (!cancelled) {
+        loadedUserIdRef.current = targetUser.id
         setProfileState({
           userId: targetUser.id,
           profile: resolved,
@@ -450,13 +454,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    const { supabase } = await import("@/lib/supabase")
-    const { error } = await supabase.auth.signOut()
-    if (error) {
-      await supabase.auth.signOut({ scope: "local" })
+    try {
+      const { supabase } = await import("@/lib/supabase")
+      const { error } = await supabase.auth.signOut()
+      if (error) {
+        await supabase.auth.signOut({ scope: "local" })
+      }
+    } finally {
+      loadedUserIdRef.current = null
+      setSession(null)
+      setProfileState({ userId: null, profile: null, loaded: true })
     }
-    setSession(null)
-    setProfileState({ userId: null, profile: null, loaded: true })
   }, [])
 
   const user = useMemo(() => {

@@ -1,4 +1,10 @@
-import { useRef, useState, type FormEvent } from "react"
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react"
 import {
   AlertCircle,
   Building2,
@@ -6,6 +12,7 @@ import {
   CheckCircle2,
   GraduationCap,
   Loader2,
+  LogOut,
 } from "lucide-react"
 import { Navigate, useLocation, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
@@ -27,20 +34,50 @@ import type { UserRole } from "@/types"
 
 type AuthTab = "login" | "signup"
 
+interface RedirectLocationState {
+  from?: {
+    pathname?: string
+    search?: string
+    hash?: string
+  }
+}
+
 function roleDestination(role: UserRole): string {
   return role === "institution" ? "/admin" : "/student"
+}
+
+function resolveSafeDestination(state: unknown, role: UserRole): string {
+  const targetPath = roleDestination(role)
+  const from = (state as RedirectLocationState | null)?.from
+  const pathname = from?.pathname
+
+  if (
+    pathname &&
+    (pathname === targetPath || pathname.startsWith(`${targetPath}/`))
+  ) {
+    return `${pathname}${from.search ?? ""}${from.hash ?? ""}`
+  }
+
+  return targetPath
 }
 
 function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim()) {
     return error.message
   }
+  if (error && typeof error === "object") {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === "string" && message.trim()) {
+      return message
+    }
+  }
   return fallback
 }
 
 /** Authentication gateway supporting tabbed Login, role-based Sign Up, and mock demo access. */
 export function AuthPage() {
-  const { user, profile, loading, signIn, signUp, switchMockRole } = useAuth()
+  const { user, profile, loading, signIn, signUp, signOut, switchMockRole } =
+    useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const isMockMode = import.meta.env.VITE_USE_MOCK === "true"
@@ -65,6 +102,14 @@ export function AuthPage() {
   const [signUpPassword, setSignUpPassword] = useState("")
 
   const errorBannerRef = useRef<HTMLDivElement>(null)
+  const studentRadioRef = useRef<HTMLButtonElement>(null)
+  const institutionRadioRef = useRef<HTMLButtonElement>(null)
+
+  useLayoutEffect(() => {
+    if (errorMessage && !invalidField) {
+      errorBannerRef.current?.focus()
+    }
+  }, [errorMessage, invalidField])
 
   if (loading) {
     return (
@@ -80,26 +125,72 @@ export function AuthPage() {
   }
 
   if (user && profile) {
-    const state = location.state as { from?: { pathname?: string } } | null
-    const targetPath = roleDestination(profile.role)
-    const fromPath = state?.from?.pathname
-    const safeDestination =
-      fromPath && fromPath.startsWith(targetPath) ? fromPath : targetPath
+    return (
+      <Navigate
+        to={resolveSafeDestination(location.state, profile.role)}
+        replace
+      />
+    )
+  }
 
-    return <Navigate to={safeDestination} replace />
+  if (user && !profile) {
+    return (
+      <main className="flex min-h-svh flex-col items-center justify-center bg-gradient-to-b from-background via-muted/30 to-background px-4 py-10">
+        <Card className="w-full max-w-md border-border/80 shadow-lg">
+          <CardHeader>
+            <CardTitle className="text-lg">
+              Account Profile Unavailable
+            </CardTitle>
+            <CardDescription>
+              Signed in as {user.email ?? "your account"}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div
+              role="alert"
+              aria-live="polite"
+              className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
+            >
+              <AlertCircle
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                Your campus profile could not be loaded or does not have an
+                assigned role yet. Please sign out and try again or contact your
+                administrator.
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={() => {
+                void signOut()
+              }}
+            >
+              <LogOut className="size-4" aria-hidden="true" />
+              Sign out
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    )
   }
 
   function showValidationError(message: string, fieldId?: string) {
     setErrorMessage(message)
     setInvalidField(fieldId ?? null)
     if (fieldId) {
-      const target = document.getElementById(fieldId)
-      if (target) {
-        target.focus()
-        return
-      }
+      document.getElementById(fieldId)?.focus()
     }
-    errorBannerRef.current?.focus()
+  }
+
+  function clearFieldError(fieldId: string) {
+    if (invalidField === fieldId || (errorMessage && !invalidField)) {
+      setErrorMessage(null)
+      setInvalidField(null)
+    }
   }
 
   function handleTabChange(nextValue: string) {
@@ -113,6 +204,25 @@ export function AuthPage() {
     setSignUpRole(nextRole)
     setErrorMessage(null)
     setInvalidField(null)
+  }
+
+  function handleRoleKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (
+      event.key === "ArrowRight" ||
+      event.key === "ArrowDown" ||
+      event.key === "ArrowLeft" ||
+      event.key === "ArrowUp"
+    ) {
+      event.preventDefault()
+      const nextRole: UserRole =
+        signUpRole === "student" ? "institution" : "student"
+      handleRoleChange(nextRole)
+      if (nextRole === "institution") {
+        institutionRadioRef.current?.focus()
+      } else {
+        studentRadioRef.current?.focus()
+      }
+    }
   }
 
   async function handleLoginSubmit(event: FormEvent<HTMLFormElement>) {
@@ -218,7 +328,9 @@ export function AuthPage() {
         toast.success("Account created! Check your email to verify.")
       } else {
         toast.success("Account created successfully.")
-        navigate(roleDestination(signUpRole), { replace: true })
+        navigate(resolveSafeDestination(location.state, signUpRole), {
+          replace: true,
+        })
       }
     } catch (error) {
       const message = getErrorMessage(
@@ -240,7 +352,7 @@ export function AuthPage() {
           ? "Signed in as Demo Institution"
           : "Signed in as Demo Student"
       )
-      navigate(roleDestination(role), { replace: true })
+      navigate(resolveSafeDestination(location.state, role), { replace: true })
     } catch (error) {
       const message = getErrorMessage(error, "Demo login unavailable.")
       showValidationError(message)
@@ -330,7 +442,10 @@ export function AuthPage() {
                     autoComplete="email"
                     placeholder="you@campus.edu"
                     value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
+                    onChange={(e) => {
+                      setLoginEmail(e.target.value)
+                      clearFieldError("login-email")
+                    }}
                     aria-invalid={invalidField === "login-email"}
                     disabled={submitting}
                     className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -345,7 +460,10 @@ export function AuthPage() {
                     autoComplete="current-password"
                     placeholder="Enter your password"
                     value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
+                    onChange={(e) => {
+                      setLoginPassword(e.target.value)
+                      clearFieldError("login-password")
+                    }}
                     aria-invalid={invalidField === "login-password"}
                     disabled={submitting}
                     className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -391,10 +509,13 @@ export function AuthPage() {
                     className="grid grid-cols-2 gap-2 pt-1"
                   >
                     <button
+                      ref={studentRadioRef}
                       type="button"
                       role="radio"
                       aria-checked={signUpRole === "student"}
+                      tabIndex={signUpRole === "student" ? 0 : -1}
                       onClick={() => handleRoleChange("student")}
+                      onKeyDown={handleRoleKeyDown}
                       disabled={submitting}
                       className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none ${
                         signUpRole === "student"
@@ -407,10 +528,13 @@ export function AuthPage() {
                     </button>
 
                     <button
+                      ref={institutionRadioRef}
                       type="button"
                       role="radio"
                       aria-checked={signUpRole === "institution"}
+                      tabIndex={signUpRole === "institution" ? 0 : -1}
                       onClick={() => handleRoleChange("institution")}
+                      onKeyDown={handleRoleKeyDown}
                       disabled={submitting}
                       className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none ${
                         signUpRole === "institution"
@@ -434,7 +558,10 @@ export function AuthPage() {
                         autoComplete="name"
                         placeholder="Aarav Menon"
                         value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
+                        onChange={(e) => {
+                          setFullName(e.target.value)
+                          clearFieldError("signup-fullname")
+                        }}
                         aria-invalid={invalidField === "signup-fullname"}
                         disabled={submitting}
                         className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -448,7 +575,10 @@ export function AuthPage() {
                         type="text"
                         placeholder="Computer Science"
                         value={department}
-                        onChange={(e) => setDepartment(e.target.value)}
+                        onChange={(e) => {
+                          setDepartment(e.target.value)
+                          clearFieldError("signup-department")
+                        }}
                         aria-invalid={invalidField === "signup-department"}
                         disabled={submitting}
                         className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -463,7 +593,10 @@ export function AuthPage() {
                         autoComplete="email"
                         placeholder="student@campus.edu"
                         value={signUpEmail}
-                        onChange={(e) => setSignUpEmail(e.target.value)}
+                        onChange={(e) => {
+                          setSignUpEmail(e.target.value)
+                          clearFieldError("signup-email")
+                        }}
                         aria-invalid={invalidField === "signup-email"}
                         disabled={submitting}
                         className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -482,7 +615,10 @@ export function AuthPage() {
                         autoComplete="organization"
                         placeholder="ACM Student Chapter"
                         value={institutionName}
-                        onChange={(e) => setInstitutionName(e.target.value)}
+                        onChange={(e) => {
+                          setInstitutionName(e.target.value)
+                          clearFieldError("signup-institution")
+                        }}
                         aria-invalid={invalidField === "signup-institution"}
                         disabled={submitting}
                         className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -497,7 +633,10 @@ export function AuthPage() {
                         autoComplete="email"
                         placeholder="events@campus.edu"
                         value={signUpEmail}
-                        onChange={(e) => setSignUpEmail(e.target.value)}
+                        onChange={(e) => {
+                          setSignUpEmail(e.target.value)
+                          clearFieldError("signup-email")
+                        }}
                         aria-invalid={invalidField === "signup-email"}
                         disabled={submitting}
                         className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -517,7 +656,10 @@ export function AuthPage() {
                             : "Enter organizer invite code"
                         }
                         value={inviteCode}
-                        onChange={(e) => setInviteCode(e.target.value)}
+                        onChange={(e) => {
+                          setInviteCode(e.target.value)
+                          clearFieldError("signup-invite-code")
+                        }}
                         aria-invalid={invalidField === "signup-invite-code"}
                         disabled={submitting}
                         className="focus-visible:ring-2 focus-visible:ring-offset-2"
@@ -534,7 +676,10 @@ export function AuthPage() {
                     autoComplete="new-password"
                     placeholder="At least 6 characters"
                     value={signUpPassword}
-                    onChange={(e) => setSignUpPassword(e.target.value)}
+                    onChange={(e) => {
+                      setSignUpPassword(e.target.value)
+                      clearFieldError("signup-password")
+                    }}
                     aria-invalid={invalidField === "signup-password"}
                     disabled={submitting}
                     className="focus-visible:ring-2 focus-visible:ring-offset-2"
