@@ -68,19 +68,32 @@ describe("App routing and role integration", () => {
     blockedAdmin.unmount()
   })
 
-  it("blocks /student for institutions and redirects to /admin", async () => {
+  it("supports Demo as Institution -> /admin, navigates to /admin/create, blocks /student, and signs out", async () => {
     const first = renderRouterAt("/login")
     fireEvent.click(
       await screen.findByRole("button", { name: /demo as institution/i })
     )
     expect(
-      await screen.findByRole("heading", { name: /institution admin portal/i })
+      await screen.findByRole("heading", { name: /admin dashboard/i })
+    ).toBeInTheDocument()
+    expect(await screen.findByText(/hackcampus 2027/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole("link", { name: /create event/i })[0])
+    expect(
+      await screen.findByRole("heading", { name: /create event/i })
     ).toBeInTheDocument()
     first.unmount()
 
     renderRouterAt("/student")
     expect(
-      await screen.findByRole("heading", { name: /institution admin portal/i })
+      await screen.findByRole("heading", { name: /admin dashboard/i })
     ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /sign out/i }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^sign in$/i })
+      ).toBeInTheDocument()
+    })
   })
 })
