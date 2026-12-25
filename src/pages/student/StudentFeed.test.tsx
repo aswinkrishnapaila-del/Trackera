@@ -227,9 +227,9 @@ describe("StudentFeed", () => {
 
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledTimes(1)
+      expect(
+        screen.queryByRole("button", { name: /enable event alerts/i })
+      ).not.toBeInTheDocument()
     })
-    expect(
-      screen.queryByRole("button", { name: /enable event alerts/i })
-    ).not.toBeInTheDocument()
   })
 })

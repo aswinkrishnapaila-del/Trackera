@@ -25,8 +25,13 @@ interface BroadcastPushModalProps {
 }
 
 function isSafeTargetUrl(url: string): boolean {
-  if (/^\/(?!\/)/.test(url)) {
-    return true
+  if (url.startsWith("/")) {
+    try {
+      const parsed = new URL(url, "https://trackera.local")
+      return parsed.origin === "https://trackera.local"
+    } catch {
+      return false
+    }
   }
   try {
     const parsed = new URL(url)

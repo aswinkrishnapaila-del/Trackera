@@ -16,6 +16,8 @@ export interface UsePushNotificationsResult {
 }
 
 const PUSH_SYNC_EVENT = "trackera:push-state-change"
+const REGISTERED_ENDPOINT_KEY = "trackera_push_registered_endpoint"
+const SW_READY_TIMEOUT_MS = 4000
 
 interface PushSyncDetail {
   permission: PushPermissionState
@@ -43,12 +45,85 @@ function hasValidVapidKey(key: string | undefined): key is string {
   return Boolean(trimmed && !trimmed.startsWith("placeholder"))
 }
 
+function readRegisteredEndpoint(): string | null {
+  try {
+    return sessionStorage.getItem(REGISTERED_ENDPOINT_KEY)
+  } catch {
+    return null
+  }
+}
+
+function writeRegisteredEndpoint(endpoint: string | undefined): void {
+  try {
+    if (endpoint) {
+      sessionStorage.setItem(REGISTERED_ENDPOINT_KEY, endpoint)
+    } else {
+      sessionStorage.removeItem(REGISTERED_ENDPOINT_KEY)
+    }
+  } catch {
+    // Ignore storage failures in restricted browsing contexts.
+  }
+}
+
+function clearRegisteredEndpoint(): void {
+  try {
+    sessionStorage.removeItem(REGISTERED_ENDPOINT_KEY)
+  } catch {
+    // Ignore storage failures in restricted browsing contexts.
+  }
+}
+
+function readInitialSubscribed(): boolean {
+  if (readPermission() !== "granted") {
+    return false
+  }
+  return Boolean(readRegisteredEndpoint())
+}
+
+async function awaitServiceWorkerReady(
+  timeoutMs = SW_READY_TIMEOUT_MS
+): Promise<ServiceWorkerRegistration> {
+  if (!("serviceWorker" in navigator)) {
+    throw new Error("Service worker is not supported in this browser.")
+  }
+
+  if (typeof navigator.serviceWorker.getRegistration === "function") {
+    const registration = await navigator.serviceWorker.getRegistration()
+    if (!registration) {
+      throw new Error(
+        "Service worker is not registered yet. Reload the page and try again."
+      )
+    }
+  }
+
+  if (!navigator.serviceWorker.ready) {
+    throw new Error("Service worker activation is unavailable.")
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error("Timed out waiting for service worker activation."))
+        }, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId)
+    }
+  }
+}
+
 /** Converts a base64url VAPID public key string into a Uint8Array backed by ArrayBuffer. */
 export function urlBase64ToUint8Array(
   base64String: string
 ): Uint8Array<ArrayBuffer> {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4)
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/")
+  const cleaned = base64String.trim()
+  const padding = "=".repeat((4 - (cleaned.length % 4)) % 4)
+  const base64 = (cleaned + padding).replace(/-/g, "+").replace(/_/g, "/")
   const rawData = window.atob(base64)
   const buffer = new ArrayBuffer(rawData.length)
   const outputArray = new Uint8Array(buffer)
@@ -72,13 +147,77 @@ export function usePushNotifications(
 ): UsePushNotificationsResult {
   const [permission, setPermission] =
     useState<PushPermissionState>(readPermission)
-  const [isSubscribed, setIsSubscribed] = useState(false)
+  const [isSubscribed, setIsSubscribed] = useState<boolean>(
+    readInitialSubscribed
+  )
   const [isLoading, setIsLoading] = useState(false)
   const isSupported = checkPushSupported()
 
-  const syncState = useCallback(() => {
-    setPermission(readPermission())
+  const verifyConfirmedSubscription = useCallback(async () => {
+    const currentPermission = readPermission()
+    setPermission(currentPermission)
+
+    if (currentPermission !== "granted") {
+      clearRegisteredEndpoint()
+      setIsSubscribed(false)
+      emitPushStateChange({
+        permission: currentPermission,
+        isSubscribed: false,
+      })
+      return
+    }
+
+    const confirmedEndpoint = readRegisteredEndpoint()
+    if (!confirmedEndpoint) {
+      setIsSubscribed(false)
+      emitPushStateChange({
+        permission: currentPermission,
+        isSubscribed: false,
+      })
+      return
+    }
+
+    const isMock = import.meta.env.VITE_USE_MOCK === "true"
+    const vapidConfigured = hasValidVapidKey(
+      import.meta.env.VITE_VAPID_PUBLIC_KEY
+    )
+
+    if (isMock && !vapidConfigured) {
+      setIsSubscribed(true)
+      emitPushStateChange({
+        permission: currentPermission,
+        isSubscribed: true,
+      })
+      return
+    }
+
+    if ("serviceWorker" in navigator) {
+      try {
+        const reg =
+          typeof navigator.serviceWorker.getRegistration === "function"
+            ? await navigator.serviceWorker.getRegistration()
+            : await navigator.serviceWorker.ready
+        const existing = await reg?.pushManager?.getSubscription?.()
+        const verified = Boolean(
+          existing && existing.endpoint === confirmedEndpoint
+        )
+        if (!verified) {
+          clearRegisteredEndpoint()
+        }
+        setIsSubscribed(verified)
+        emitPushStateChange({
+          permission: currentPermission,
+          isSubscribed: verified,
+        })
+      } catch {
+        setIsSubscribed(false)
+      }
+    }
   }, [])
+
+  const syncState = useCallback(() => {
+    void verifyConfirmedSubscription()
+  }, [verifyConfirmedSubscription])
 
   useEffect(() => {
     const handleSync = (event: Event) => {
@@ -104,6 +243,11 @@ export function usePushNotifications(
       return
     }
 
+    const confirmedEndpoint = readRegisteredEndpoint()
+    if (!confirmedEndpoint) {
+      return
+    }
+
     let cancelled = false
     void (async () => {
       try {
@@ -112,8 +256,22 @@ export function usePushNotifications(
             ? await navigator.serviceWorker.getRegistration()
             : await navigator.serviceWorker.ready
         const existing = await reg?.pushManager?.getSubscription?.()
-        if (!cancelled && existing) {
-          setIsSubscribed(true)
+        if (!cancelled) {
+          const isMock = import.meta.env.VITE_USE_MOCK === "true"
+          const vapidConfigured = hasValidVapidKey(
+            import.meta.env.VITE_VAPID_PUBLIC_KEY
+          )
+          if (isMock && !vapidConfigured) {
+            setIsSubscribed(true)
+          } else {
+            const matches = Boolean(
+              existing && existing.endpoint === confirmedEndpoint
+            )
+            if (!matches) {
+              clearRegisteredEndpoint()
+            }
+            setIsSubscribed(matches)
+          }
         }
       } catch {
         // Ignore transient service worker inspection failures.
@@ -127,6 +285,7 @@ export function usePushNotifications(
 
   const subscribeToPush = useCallback(async (): Promise<boolean> => {
     if (typeof Notification === "undefined") {
+      clearRegisteredEndpoint()
       const next: PushSyncDetail = {
         permission: "unsupported",
         isSubscribed: false,
@@ -146,6 +305,7 @@ export function usePushNotifications(
       setPermission(nextPermission)
 
       if (nextPermission !== "granted") {
+        clearRegisteredEndpoint()
         const next: PushSyncDetail = {
           permission: nextPermission,
           isSubscribed: false,
@@ -166,19 +326,13 @@ export function usePushNotifications(
       let subscriptionPayload: PushSubscriptionJSON | null = null
 
       if ("serviceWorker" in navigator) {
-        const hasGetRegistration =
-          typeof navigator.serviceWorker.getRegistration === "function"
-        const shouldAwaitReady =
-          !isMock || vapidConfigured || !hasGetRegistration
-        const registration = shouldAwaitReady
-          ? await navigator.serviceWorker.ready
-          : await navigator.serviceWorker.getRegistration()
-
-        if (registration?.pushManager) {
-          const existing = await registration.pushManager.getSubscription()
+        const shouldUseLiveSw = !isMock || vapidConfigured
+        if (shouldUseLiveSw) {
+          const registration = await awaitServiceWorkerReady()
+          const existing = await registration.pushManager?.getSubscription?.()
           if (existing) {
             subscriptionPayload = existing.toJSON()
-          } else if (vapidConfigured) {
+          } else if (vapidConfigured && registration.pushManager?.subscribe) {
             const created = await registration.pushManager.subscribe({
               userVisibleOnly: true,
               applicationServerKey: urlBase64ToUint8Array(vapidKey),
@@ -195,6 +349,7 @@ export function usePushNotifications(
       }
 
       if (!subscriptionPayload) {
+        clearRegisteredEndpoint()
         const next: PushSyncDetail = {
           permission: nextPermission,
           isSubscribed: false,
@@ -208,6 +363,7 @@ export function usePushNotifications(
       }
 
       await savePushSubscription(subscriptionPayload)
+      writeRegisteredEndpoint(subscriptionPayload.endpoint)
 
       const next: PushSyncDetail = {
         permission: nextPermission,
@@ -218,6 +374,7 @@ export function usePushNotifications(
       toast.success("Campus push alerts enabled.")
       return true
     } catch (err) {
+      clearRegisteredEndpoint()
       const next: PushSyncDetail = {
         permission: resolvedPermission,
         isSubscribed: false,
@@ -250,6 +407,16 @@ export function usePushNotifications(
     if (currentPermission === "default") {
       currentPermission = await Notification.requestPermission()
       setPermission(currentPermission)
+      if (currentPermission !== "granted") {
+        clearRegisteredEndpoint()
+      }
+      const nextSubscribed =
+        currentPermission === "granted" && Boolean(readRegisteredEndpoint())
+      setIsSubscribed(nextSubscribed)
+      emitPushStateChange({
+        permission: currentPermission,
+        isSubscribed: nextSubscribed,
+      })
     }
 
     if (currentPermission !== "granted") {
@@ -267,22 +434,15 @@ export function usePushNotifications(
       }
 
       if ("serviceWorker" in navigator) {
-        const hasGetRegistration =
-          typeof navigator.serviceWorker.getRegistration === "function"
-        const registration = hasGetRegistration
-          ? ((await navigator.serviceWorker.getRegistration()) ??
-            (navigator.serviceWorker.ready
-              ? await navigator.serviceWorker.ready
-              : undefined))
-          : await navigator.serviceWorker.ready
-
-        if (
-          registration &&
-          typeof registration.showNotification === "function"
-        ) {
-          await registration.showNotification(title, options)
-          toast.success("Test notification dispatched.")
-          return true
+        try {
+          const registration = await awaitServiceWorkerReady(2000)
+          if (typeof registration.showNotification === "function") {
+            await registration.showNotification(title, options)
+            toast.success("Test notification dispatched.")
+            return true
+          }
+        } catch {
+          // Fall back to the browser Notification API when no SW is registered.
         }
       }
 

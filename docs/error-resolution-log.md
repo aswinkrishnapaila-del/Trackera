@@ -157,3 +157,17 @@ This document records every error encountered during project setup, the foundati
   - Updated [EventForm.tsx](file:///f:/trackera/src/pages/admin/EventForm.tsx) with a keyed `EventFormLoader`, `noValidate` inline alerts, deferred mock `blob:` ownership transfer until save resolves, and immediate `existingPosterUrl` transition on live Supabase upload so failed save retries reuse the uploaded public URL.
   - Added relative/http(s) `isSafeTargetUrl()` validation and `submitting` close-guarding in [BroadcastPushModal.tsx](file:///f:/trackera/src/components/admin/BroadcastPushModal.tsx).
   - Incremented `requestCounterRef` in [AdminLayout.tsx](file:///f:/trackera/src/components/admin/AdminLayout.tsx) mutations and added a 60s clock interval in [AdminDashboard.tsx](file:///f:/trackera/src/pages/admin/AdminDashboard.tsx).
+
+---
+
+## 18. PWA & Web Push Review Fixes (`sw.ts` Open-Redirect/NavigationRoute, `usePushNotifications.ts` Server Sync & Bounded Ready)
+
+- **What occurred:** Dual whole-branch review (`PWA & Web Push Code Reviewer` + CodeRabbit CLI) flagged one Critical security bypass, five Important issues, and a CodeRabbit Minor timeout issue:
+  1. **Critical / Major:** `sanitizeTargetUrl()` and `sanitizeIconUrl()` in `src/sw.ts` (and `isSafeTargetUrl()` in `BroadcastPushModal.tsx`) used `/^\/(?!\/)/`, letting `"/\\evil.com"` normalize to `https://evil.com/` under WHATWG URL parsing.
+  2. **Important:** `src/sw.ts` (`injectManifest`) lacked an offline SPA `NavigationRoute` fallback (`index.html`), causing offline reloads of `/student` and `/student/my-events` to fail.
+  3. **Major / Important:** `usePushNotifications.ts` inferred `isSubscribed = true` solely from `pushManager.getSubscription()` even if `savePushSubscription()` had never succeeded, lost mock-mode `isSubscribed` across route remounts, mismatched mock endpoints between `StudentLayout` and `NotificationBanner`, omitted `emitPushStateChange` in `sendTestLocalNotification()` / `syncState()`, and could hang forever awaiting `navigator.serviceWorker.ready`.
+- **Why:** Relative slash fast-paths bypassed `new URL(..., origin)` authority normalization, Workbox `injectManifest` leaves navigation fallback to the SW author, and browser subscription presence was conflated with confirmed server registration.
+- **Solution:**
+  - Removed the regex fast-path in [sw.ts](file:///f:/trackera/src/sw.ts) and [BroadcastPushModal.tsx](file:///f:/trackera/src/components/admin/BroadcastPushModal.tsx) so all inputs parse via `new URL(..., origin)` and enforce strict origin/scheme boundaries.
+  - Added `workbox-routing` (`^7.4.1`), `cleanupOutdatedCaches()`, and `NavigationRoute(createHandlerBoundToURL("index.html"))` in [sw.ts](file:///f:/trackera/src/sw.ts) paired with `devOptions.navigateFallback: "index.html"` in [vite.config.ts](file:///f:/trackera/vite.config.ts).
+  - Tracked confirmed endpoint registration in `sessionStorage`, shared consistent default subject IDs, added bounded `awaitServiceWorkerReady()` timeout protection, and emitted cross-component sync events across `subscribeToPush()`, `sendTestLocalNotification()`, and `syncState()` in [usePushNotifications.ts](file:///f:/trackera/src/hooks/usePushNotifications.ts).

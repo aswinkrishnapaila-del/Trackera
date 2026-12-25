@@ -153,6 +153,13 @@ describe("BroadcastPushModal", () => {
     expect(broadcastSpy).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByLabelText(/target url/i), {
+      target: { value: "/\\evil.example/phish" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /send broadcast/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(/target url/i)
+    expect(broadcastSpy).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/target url/i), {
       target: { value: "/student/my-events" },
     })
     fireEvent.click(screen.getByRole("button", { name: /send broadcast/i }))

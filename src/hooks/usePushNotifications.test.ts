@@ -9,12 +9,14 @@ import * as api from "@/lib/api"
 
 describe("usePushNotifications", () => {
   beforeEach(() => {
+    sessionStorage.clear()
     vi.clearAllMocks()
     vi.stubEnv("VITE_USE_MOCK", "false")
     vi.stubEnv("VITE_VAPID_PUBLIC_KEY", "SGVsbG8")
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
@@ -186,5 +188,111 @@ describe("usePushNotifications", () => {
         })
       )
     })
+  })
+
+  it("does not infer confirmed server registration solely from existing pushManager subscription", async () => {
+    const existingSubJson: PushSubscriptionJSON = {
+      endpoint: "https://push.example/existing-sub",
+    }
+    const existingSub = { toJSON: () => existingSubJson }
+    const registration = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(existingSub),
+        subscribe: vi.fn(),
+      },
+    }
+    const saveSpy = vi
+      .spyOn(api, "savePushSubscription")
+      .mockResolvedValue(undefined)
+
+    vi.stubGlobal("Notification", {
+      permission: "granted",
+      requestPermission: vi.fn().mockResolvedValue("granted"),
+    })
+    vi.stubGlobal("PushManager", function PushManager() {})
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registration),
+        ready: Promise.resolve(registration),
+      },
+    })
+
+    const { result, unmount } = renderHook(() => usePushNotifications())
+    expect(result.current.isSubscribed).toBe(false)
+
+    await act(async () => {
+      expect(await result.current.subscribeToPush()).toBe(true)
+    })
+    expect(registration.pushManager.getSubscription).toHaveBeenCalledTimes(1)
+    expect(saveSpy).toHaveBeenCalledWith(existingSubJson)
+    expect(result.current.isSubscribed).toBe(true)
+    unmount()
+
+    const remount = renderHook(() => usePushNotifications())
+    await waitFor(() => {
+      expect(remount.result.current.isSubscribed).toBe(true)
+    })
+  })
+
+  it("preserves mock-mode subscribed state across remounts and bounds hanging serviceWorker.ready", async () => {
+    vi.useFakeTimers()
+    vi.stubEnv("VITE_USE_MOCK", "false")
+
+    vi.stubGlobal("Notification", {
+      permission: "default",
+      requestPermission: vi.fn().mockResolvedValue("granted"),
+    })
+    vi.stubGlobal("PushManager", function PushManager() {})
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue({ installing: {} }),
+        ready: new Promise(() => {}),
+      },
+    })
+
+    const { result } = renderHook(() => usePushNotifications())
+    let pendingSubscribe!: Promise<boolean>
+    act(() => {
+      pendingSubscribe = result.current.subscribeToPush()
+    })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4500)
+    })
+    expect(await pendingSubscribe).toBe(false)
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.isSubscribed).toBe(false)
+  })
+
+  it("broadcasts permission changes from sendTestLocalNotification and syncState", async () => {
+    vi.stubEnv("VITE_USE_MOCK", "true")
+    let mockPerm: NotificationPermission = "default"
+    const requestPermission = vi.fn(async () => {
+      mockPerm = "denied"
+      return mockPerm
+    })
+    vi.stubGlobal("Notification", {
+      get permission() {
+        return mockPerm
+      },
+      requestPermission,
+    })
+
+    const bannerHook = renderHook(() => usePushNotifications())
+    const layoutHook = renderHook(() => usePushNotifications())
+
+    await act(async () => {
+      expect(await layoutHook.result.current.sendTestLocalNotification()).toBe(
+        false
+      )
+    })
+    expect(bannerHook.result.current.permission).toBe("denied")
+
+    mockPerm = "granted"
+    act(() => {
+      layoutHook.result.current.syncState()
+    })
+    expect(bannerHook.result.current.permission).toBe("granted")
+    expect(bannerHook.result.current.isSubscribed).toBe(false)
   })
 })

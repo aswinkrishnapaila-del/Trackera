@@ -1,5 +1,10 @@
 import { clientsClaim } from "workbox-core"
-import { precacheAndRoute } from "workbox-precaching"
+import {
+  cleanupOutdatedCaches,
+  createHandlerBoundToURL,
+  precacheAndRoute,
+} from "workbox-precaching"
+import { NavigationRoute, registerRoute } from "workbox-routing"
 
 declare let self: ServiceWorkerGlobalScope
 
@@ -25,10 +30,6 @@ function sanitizeTargetUrl(rawUrl: unknown): string {
     return DEFAULT_URL
   }
 
-  if (/^\/(?!\/)/.test(trimmed)) {
-    return trimmed
-  }
-
   try {
     const parsed = new URL(trimmed, self.location.origin)
     if (parsed.origin === self.location.origin) {
@@ -47,13 +48,16 @@ function sanitizeIconUrl(rawIcon: unknown): string {
   }
 
   const trimmed = rawIcon.trim()
-  if (/^\/(?!\/)/.test(trimmed)) {
-    return trimmed
+  if (!trimmed) {
+    return DEFAULT_ICON
   }
 
   try {
-    const parsed = new URL(trimmed)
-    if (parsed.protocol === "https:") {
+    const parsed = new URL(trimmed, self.location.origin)
+    if (parsed.origin === self.location.origin) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`
+    }
+    if (/^https:\/\//i.test(trimmed) && parsed.protocol === "https:") {
       return parsed.href
     }
   } catch {
@@ -61,6 +65,14 @@ function sanitizeIconUrl(rawIcon: unknown): string {
   }
 
   return DEFAULT_ICON
+}
+
+function isSameOriginUrl(url: string): boolean {
+  try {
+    return new URL(url).origin === self.location.origin
+  } catch {
+    return false
+  }
 }
 
 function parsePushPayload(data: PushMessageData | null): ParsedPushPayload {
@@ -116,7 +128,15 @@ function parsePushPayload(data: PushMessageData | null): ParsedPushPayload {
 
 void self.skipWaiting()
 clientsClaim()
+cleanupOutdatedCaches()
 precacheAndRoute(self.__WB_MANIFEST)
+
+registerRoute(
+  new NavigationRoute(createHandlerBoundToURL("index.html"), {
+    denylist: [/^\/api\//],
+    ...(import.meta.env.DEV ? { allowlist: [/^\/$/] } : {}),
+  })
+)
 
 self.addEventListener("push", (event: PushEvent) => {
   const payload = parsePushPayload(event.data)
@@ -148,21 +168,23 @@ self.addEventListener("notificationclick", (event: NotificationEvent) => {
 
       const exactMatch = clientsList.find((client) => client.url === targetHref)
       const sameOriginClient =
-        exactMatch ??
-        clientsList.find((client) =>
-          client.url.startsWith(self.location.origin)
-        )
+        exactMatch ?? clientsList.find((client) => isSameOriginUrl(client.url))
 
       if (sameOriginClient) {
-        if (
-          sameOriginClient.url !== targetHref &&
-          "navigate" in sameOriginClient &&
-          typeof sameOriginClient.navigate === "function"
-        ) {
-          await sameOriginClient.navigate(targetHref)
+        try {
+          const targetClient =
+            sameOriginClient.url !== targetHref &&
+            "navigate" in sameOriginClient &&
+            typeof sameOriginClient.navigate === "function"
+              ? await sameOriginClient.navigate(targetHref)
+              : sameOriginClient
+          if (targetClient) {
+            await targetClient.focus()
+            return
+          }
+        } catch {
+          // Fall through to openWindow if the existing client closed before focusing.
         }
-        await sameOriginClient.focus()
-        return
       }
 
       if (typeof self.clients.openWindow === "function") {

@@ -134,7 +134,7 @@ export function StudentLayout() {
     subscribeToPush: handleEnablePush,
     sendTestLocalNotification,
     syncState: syncPushState,
-  } = usePushNotifications(profile?.id)
+  } = usePushNotifications()
 
   const [events, setEvents] = useState<CampusEvent[]>([])
   const [loading, setLoading] = useState(true)
@@ -616,6 +616,7 @@ export function StudentLayout() {
                   type="button"
                   variant="outline"
                   size="sm"
+                  disabled={subscribingPush}
                   onClick={() => void sendTestLocalNotification()}
                   className="mt-2 w-full gap-1.5"
                 >

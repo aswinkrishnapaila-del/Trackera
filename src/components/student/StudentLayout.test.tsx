@@ -103,6 +103,7 @@ function renderLayout(initialEntry = "/student") {
 
 describe("StudentLayout", () => {
   beforeEach(() => {
+    sessionStorage.clear()
     mockUseAuth.mockReturnValue(makeAuthState())
     vi.stubEnv("VITE_USE_MOCK", "true")
     vi.spyOn(api, "getEvents").mockResolvedValue(
@@ -275,5 +276,39 @@ describe("StudentLayout", () => {
     })
     expect(saveSpy).not.toHaveBeenCalled()
     expect(screen.queryByText("Enabled")).not.toBeInTheDocument()
+  })
+
+  it("fires a mock local test notification from Send Test Notification button", async () => {
+    const showNotification = vi.fn().mockResolvedValue(undefined)
+    const registration = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: vi.fn(),
+      },
+      showNotification,
+    }
+    vi.stubGlobal("Notification", {
+      permission: "granted",
+      requestPermission: vi.fn().mockResolvedValue("granted"),
+    })
+    vi.stubGlobal("PushManager", function PushManager() {})
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registration),
+        ready: Promise.resolve(registration),
+      },
+    })
+
+    renderLayout()
+    await screen.findByTestId("probe-rsvp-count")
+
+    fireEvent.click(screen.getByRole("button", { name: /profile\/alerts/i }))
+    fireEvent.click(
+      await screen.findByRole("button", { name: /send test notification/i })
+    )
+
+    await waitFor(() => {
+      expect(showNotification).toHaveBeenCalledTimes(1)
+    })
   })
 })

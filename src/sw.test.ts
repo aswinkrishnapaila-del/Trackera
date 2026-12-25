@@ -2,6 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockClientsClaim = vi.fn()
 const mockPrecacheAndRoute = vi.fn()
+const mockCleanupOutdatedCaches = vi.fn()
+const mockCreateHandlerBoundToURL = vi.fn(() => "mock-nav-handler")
+const mockRegisterRoute = vi.fn()
+const mockNavigationRoute = vi.fn(function NavigationRouteMock(
+  handler: unknown,
+  options?: unknown
+) {
+  return { handler, options }
+})
 
 vi.mock("workbox-core", () => ({
   clientsClaim: mockClientsClaim,
@@ -9,6 +18,13 @@ vi.mock("workbox-core", () => ({
 
 vi.mock("workbox-precaching", () => ({
   precacheAndRoute: mockPrecacheAndRoute,
+  cleanupOutdatedCaches: mockCleanupOutdatedCaches,
+  createHandlerBoundToURL: mockCreateHandlerBoundToURL,
+}))
+
+vi.mock("workbox-routing", () => ({
+  NavigationRoute: mockNavigationRoute,
+  registerRoute: mockRegisterRoute,
 }))
 
 type Listener = (event: unknown) => void
@@ -58,15 +74,22 @@ describe("custom service worker (sw.ts)", () => {
     vi.restoreAllMocks()
   })
 
-  it("initializes skipWaiting, clientsClaim, and Workbox precacheAndRoute", async () => {
+  it("initializes skipWaiting, clientsClaim, cleanupOutdatedCaches, Workbox precacheAndRoute, and offline NavigationRoute", async () => {
     const env = createSwEnvironment()
     await import("@/sw")
 
     expect(env.skipWaiting).toHaveBeenCalledTimes(1)
     expect(mockClientsClaim).toHaveBeenCalledTimes(1)
+    expect(mockCleanupOutdatedCaches).toHaveBeenCalledTimes(1)
     expect(mockPrecacheAndRoute).toHaveBeenCalledWith([
       { url: "/index.html", revision: "rev-1" },
     ])
+    expect(mockCreateHandlerBoundToURL).toHaveBeenCalledWith("index.html")
+    expect(mockNavigationRoute).toHaveBeenCalledWith("mock-nav-handler", {
+      denylist: [/^\/api\//],
+      ...(import.meta.env.DEV ? { allowlist: [/^\/$/] } : {}),
+    })
+    expect(mockRegisterRoute).toHaveBeenCalledTimes(1)
     expect(env.listeners.has("push")).toBe(true)
     expect(env.listeners.has("notificationclick")).toBe(true)
   })
@@ -136,6 +159,48 @@ describe("custom service worker (sw.ts)", () => {
       badge: "/pwa-192x192.png",
       data: { url: "/student" },
     })
+
+    for (const unsafeUrl of [
+      "/\\evil.com",
+      "//evil.com",
+      "///evil.com",
+      "https://trackera.app.evil.com/phish",
+      "data:text/html,xss",
+    ]) {
+      waitPromises.length = 0
+      pushHandler({
+        data: {
+          json: () => ({
+            title: "Bypass Test",
+            body: "Checking sanitizer",
+            url: unsafeUrl,
+            icon: "/\\evil.com/icon.png",
+          }),
+          text: () => "",
+        },
+        waitUntil: (p: Promise<unknown>) => waitPromises.push(p),
+      })
+      await Promise.all(waitPromises)
+      expect(env.showNotification).toHaveBeenLastCalledWith("Bypass Test", {
+        body: "Checking sanitizer",
+        icon: "/pwa-192x192.png",
+        badge: "/pwa-192x192.png",
+        data: { url: "/student" },
+      })
+    }
+
+    waitPromises.length = 0
+    pushHandler({
+      data: null,
+      waitUntil: (p: Promise<unknown>) => waitPromises.push(p),
+    })
+    await Promise.all(waitPromises)
+    expect(env.showNotification).toHaveBeenLastCalledWith("Campus Events", {
+      body: "You have a new campus event update.",
+      icon: "/pwa-192x192.png",
+      badge: "/pwa-192x192.png",
+      data: { url: "/student" },
+    })
   })
 
   it("closes notification and focuses/navigates existing window or opens new window on click", async () => {
@@ -145,15 +210,14 @@ describe("custom service worker (sw.ts)", () => {
     const clickHandler = env.listeners.get("notificationclick")!
     const close = vi.fn()
     const focus = vi.fn().mockResolvedValue(undefined)
-    const navigate = vi.fn().mockResolvedValue(undefined)
+    const client = {
+      url: "https://trackera.app/student",
+      focus,
+      navigate: vi.fn(),
+    }
+    client.navigate.mockResolvedValue(client)
 
-    env.matchAll.mockResolvedValueOnce([
-      {
-        url: "https://trackera.app/student",
-        focus,
-        navigate,
-      },
-    ])
+    env.matchAll.mockResolvedValueOnce([client])
 
     const waitPromises: Promise<unknown>[] = []
     clickHandler({
@@ -166,7 +230,7 @@ describe("custom service worker (sw.ts)", () => {
     await Promise.all(waitPromises)
 
     expect(close).toHaveBeenCalledTimes(1)
-    expect(navigate).toHaveBeenCalledWith(
+    expect(client.navigate).toHaveBeenCalledWith(
       "https://trackera.app/student/my-events"
     )
     expect(focus).toHaveBeenCalledTimes(1)
