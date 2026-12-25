@@ -76,3 +76,25 @@ export interface PushBroadcastResult {
   sent_count: number
   payload: PushBroadcastPayload
 }
+
+/** Registration payload submitted from the Sign Up form. */
+export type SignUpPayload =
+  | {
+      role: "student"
+      full_name: string
+      department: string
+      email: string
+      password: string
+    }
+  | {
+      role: "institution"
+      institution_name: string
+      email: string
+      invite_code: string
+      password: string
+    }
+
+/** Outcome returned by AuthContext signUp. */
+export interface SignUpResult {
+  requiresEmailConfirmation: boolean
+}
