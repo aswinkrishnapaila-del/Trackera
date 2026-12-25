@@ -13,6 +13,7 @@ import {
   createInitialMockState,
   type MockStoreState,
 } from "@/lib/mockData"
+import { supabase } from "@/lib/supabase"
 
 const MOCK_LATENCY_MS = 300
 
@@ -72,14 +73,131 @@ function findMockEventIndex(store: InternalMockStore, id: string): number {
   return index
 }
 
-function ensureLiveModeImplemented(): never {
-  throw new ApiError("Live API mode is not implemented yet.", 501)
+function getApiBaseUrl(): string {
+  const baseUrl = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, "")
+  if (!baseUrl) {
+    throw new ApiError(
+      "Missing VITE_API_BASE_URL environment variable for live API requests.",
+      500
+    )
+  }
+  return baseUrl
+}
+
+async function getAccessToken(requireAuth: boolean): Promise<string | null> {
+  const { data, error } = await supabase.auth.getSession()
+  if (error) {
+    throw new ApiError(error.message, 401)
+  }
+
+  const token = data.session?.access_token ?? null
+  if (requireAuth && !token) {
+    throw new ApiError("Authentication required.", 401)
+  }
+  return token
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  const fallback =
+    response.statusText || `Request failed with status ${response.status}`
+
+  try {
+    const text = await response.text()
+    if (!text.trim()) {
+      return fallback
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (parsed && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>
+        for (const key of ["detail", "message", "error"]) {
+          if (typeof record[key] === "string" && record[key].trim()) {
+            return record[key]
+          }
+        }
+      }
+    } catch {
+      return text
+    }
+
+    return fallback
+  } catch {
+    return fallback
+  }
+}
+
+interface RequestOptions {
+  method: "GET" | "POST" | "PUT" | "DELETE"
+  body?: unknown
+  requireAuth?: boolean
+}
+
+async function requestApi<T>(
+  path: string,
+  options: RequestOptions
+): Promise<T> {
+  const token = await getAccessToken(options.requireAuth ?? true)
+  const headers = new Headers()
+
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`)
+  }
+  if (options.body !== undefined) {
+    headers.set("Content-Type", "application/json")
+  }
+
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    method: options.method,
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  })
+
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status)
+  }
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  const text = await response.text()
+  if (!text.trim()) {
+    return undefined as T
+  }
+
+  return JSON.parse(text) as T
+}
+
+function assertNonEmptyId(value: string, label = "ID"): string {
+  const trimmed = value.trim()
+  if (!trimmed) {
+    throw new ApiError(`${label} is required.`, 400)
+  }
+  return trimmed
+}
+
+function assertValidPushSubscription(sub: PushSubscriptionJSON): string {
+  const endpoint = sub.endpoint?.trim()
+  if (!endpoint) {
+    throw new ApiError("Push subscription endpoint is required.", 400)
+  }
+  return endpoint
+}
+
+function assertValidBroadcastPayload(payload: PushBroadcastPayload): void {
+  if (!payload.title.trim() || !payload.body.trim()) {
+    throw new ApiError("Broadcast title and body are required.", 400)
+  }
 }
 
 /** Fetches all campus events. */
 export async function getEvents(): Promise<CampusEvent[]> {
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    return await requestApi<CampusEvent[]>("/events", {
+      method: "GET",
+      requireAuth: false,
+    })
   }
 
   await delay()
@@ -89,13 +207,21 @@ export async function getEvents(): Promise<CampusEvent[]> {
 
 /** Fetches a single campus event by its ID. */
 export async function getEventById(id: string): Promise<CampusEvent> {
+  const safeId = assertNonEmptyId(id, "Event ID")
+
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    return await requestApi<CampusEvent>(
+      `/events/${encodeURIComponent(safeId)}`,
+      {
+        method: "GET",
+        requireAuth: false,
+      }
+    )
   }
 
   await delay()
   const store = getMockStore()
-  const index = findMockEventIndex(store, id)
+  const index = findMockEventIndex(store, safeId)
   return cloneEvent(store.events[index])
 }
 
@@ -104,7 +230,11 @@ export async function createEvent(
   payload: CreateEventPayload
 ): Promise<CampusEvent> {
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    return await requestApi<CampusEvent>("/events", {
+      method: "POST",
+      body: payload,
+      requireAuth: true,
+    })
   }
 
   await delay()
@@ -135,13 +265,22 @@ export async function updateEvent(
   id: string,
   payload: UpdateEventPayload
 ): Promise<CampusEvent> {
+  const safeId = assertNonEmptyId(id, "Event ID")
+
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    return await requestApi<CampusEvent>(
+      `/events/${encodeURIComponent(safeId)}`,
+      {
+        method: "PUT",
+        body: payload,
+        requireAuth: true,
+      }
+    )
   }
 
   await delay()
   const store = getMockStore()
-  const index = findMockEventIndex(store, id)
+  const index = findMockEventIndex(store, safeId)
   const existing = store.events[index]
 
   const updated: CampusEvent = {
@@ -171,15 +310,21 @@ export async function updateEvent(
 
 /** Deletes a campus event and its attendee list (Institution admin action). */
 export async function deleteEvent(id: string): Promise<void> {
+  const safeId = assertNonEmptyId(id, "Event ID")
+
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    await requestApi<void>(`/events/${encodeURIComponent(safeId)}`, {
+      method: "DELETE",
+      requireAuth: true,
+    })
+    return
   }
 
   await delay()
   const store = getMockStore()
-  const index = findMockEventIndex(store, id)
+  const index = findMockEventIndex(store, safeId)
   store.events.splice(index, 1)
-  delete store.attendeesByEvent[id]
+  delete store.attendeesByEvent[safeId]
 }
 
 /** Toggles the current student's RSVP status for an event. */
@@ -187,21 +332,54 @@ export async function toggleRsvp(
   eventId: string,
   currentlyRsvped: boolean
 ): Promise<ToggleRsvpResponse> {
+  const safeEventId = assertNonEmptyId(eventId, "Event ID")
+
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    if (currentlyRsvped) {
+      const data = await requestApi<Partial<ToggleRsvpResponse> | undefined>(
+        `/rsvps/${encodeURIComponent(safeEventId)}`,
+        {
+          method: "DELETE",
+          requireAuth: true,
+        }
+      )
+      return {
+        event_id: data?.event_id ?? safeEventId,
+        is_rsvped: data?.is_rsvped ?? false,
+        ...(data?.rsvp_count !== undefined
+          ? { rsvp_count: data.rsvp_count }
+          : {}),
+      }
+    }
+
+    const data = await requestApi<Partial<ToggleRsvpResponse> | undefined>(
+      "/rsvps",
+      {
+        method: "POST",
+        body: { event_id: safeEventId },
+        requireAuth: true,
+      }
+    )
+    return {
+      event_id: data?.event_id ?? safeEventId,
+      is_rsvped: data?.is_rsvped ?? true,
+      ...(data?.rsvp_count !== undefined
+        ? { rsvp_count: data.rsvp_count }
+        : {}),
+    }
   }
 
   await delay()
   const store = getMockStore()
-  const index = findMockEventIndex(store, eventId)
+  const index = findMockEventIndex(store, safeEventId)
   const event = store.events[index]
-  const attendees = store.attendeesByEvent[eventId] ?? []
-  store.attendeesByEvent[eventId] = attendees
+  const attendees = store.attendeesByEvent[safeEventId] ?? []
+  store.attendeesByEvent[safeEventId] = attendees
 
   if (!currentlyRsvped) {
     if (event.is_rsvped) {
       return {
-        event_id: eventId,
+        event_id: safeEventId,
         is_rsvped: true,
         rsvp_count: event.rsvp_count,
       }
@@ -232,7 +410,7 @@ export async function toggleRsvp(
     }
 
     return {
-      event_id: eventId,
+      event_id: safeEventId,
       is_rsvped: true,
       rsvp_count: event.rsvp_count,
     }
@@ -243,12 +421,12 @@ export async function toggleRsvp(
     event.is_rsvped = false
   }
 
-  store.attendeesByEvent[eventId] = attendees.filter(
+  store.attendeesByEvent[safeEventId] = attendees.filter(
     (attendee) => attendee.student_id !== MOCK_CURRENT_STUDENT.id
   )
 
   return {
-    event_id: eventId,
+    event_id: safeEventId,
     is_rsvped: false,
     rsvp_count: event.rsvp_count,
   }
@@ -256,14 +434,22 @@ export async function toggleRsvp(
 
 /** Retrieves the registered attendees list for a specific event. */
 export async function getEventAttendees(eventId: string): Promise<Attendee[]> {
+  const safeEventId = assertNonEmptyId(eventId, "Event ID")
+
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    return await requestApi<Attendee[]>(
+      `/events/${encodeURIComponent(safeEventId)}/attendees`,
+      {
+        method: "GET",
+        requireAuth: true,
+      }
+    )
   }
 
   await delay()
   const store = getMockStore()
-  findMockEventIndex(store, eventId)
-  const attendees = store.attendeesByEvent[eventId] ?? []
+  findMockEventIndex(store, safeEventId)
+  const attendees = store.attendeesByEvent[safeEventId] ?? []
   return attendees.map(cloneAttendee)
 }
 
@@ -271,16 +457,18 @@ export async function getEventAttendees(eventId: string): Promise<Attendee[]> {
 export async function savePushSubscription(
   sub: PushSubscriptionJSON
 ): Promise<void> {
+  const endpoint = assertValidPushSubscription(sub)
+
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    await requestApi<void>("/push/subscribe", {
+      method: "POST",
+      body: sub,
+      requireAuth: true,
+    })
+    return
   }
 
   await delay()
-  const endpoint = sub.endpoint?.trim()
-  if (!endpoint) {
-    throw new ApiError("Push subscription endpoint is required.", 400)
-  }
-
   const store = getMockStore()
   store.pushSubscriptions.set(endpoint, {
     ...sub,
@@ -292,15 +480,17 @@ export async function savePushSubscription(
 export async function sendPushBroadcast(
   payload: PushBroadcastPayload
 ): Promise<PushBroadcastResult> {
+  assertValidBroadcastPayload(payload)
+
   if (!isMockMode()) {
-    ensureLiveModeImplemented()
+    return await requestApi<PushBroadcastResult>("/push/broadcast", {
+      method: "POST",
+      body: payload,
+      requireAuth: true,
+    })
   }
 
   await delay()
-  if (!payload.title.trim() || !payload.body.trim()) {
-    throw new ApiError("Broadcast title and body are required.", 400)
-  }
-
   const store = getMockStore()
   if (payload.event_id) {
     findMockEventIndex(store, payload.event_id)

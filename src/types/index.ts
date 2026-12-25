@@ -13,11 +13,7 @@ export interface Profile {
 
 /** Supported campus event categories. */
 export type EventCategory =
-  | "Tech"
-  | "Cultural"
-  | "Sports"
-  | "Workshop"
-  | "Seminar"
+  "Tech" | "Cultural" | "Sports" | "Workshop" | "Seminar"
 
 /** Campus event entity returned by the API and rendered in student/admin views. */
 export interface CampusEvent {

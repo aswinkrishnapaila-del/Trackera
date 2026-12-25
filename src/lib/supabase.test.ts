@@ -9,9 +9,7 @@ describe("supabase client", () => {
     vi.stubEnv("VITE_SUPABASE_URL", "")
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "test-anon-key")
 
-    await expect(import("@/lib/supabase")).rejects.toThrow(
-      /VITE_SUPABASE_URL/
-    )
+    await expect(import("@/lib/supabase")).rejects.toThrow(/VITE_SUPABASE_URL/)
   })
 
   it("throws when VITE_SUPABASE_ANON_KEY is missing", async () => {

@@ -179,9 +179,7 @@ describe("api (mock mode)", () => {
       api.getEventAttendees("evt-cultural-fest")
     )
     expect(
-      attendeesAfterCancel.some(
-        (a) => a.student_id === MOCK_CURRENT_STUDENT.id
-      )
+      attendeesAfterCancel.some((a) => a.student_id === MOCK_CURRENT_STUDENT.id)
     ).toBe(false)
   })
 
