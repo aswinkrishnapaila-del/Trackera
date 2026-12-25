@@ -92,8 +92,10 @@ function AttendeeRosterPanel({ event }: { event: CampusEvent }) {
     }
   }, [activeKey, event.id])
 
-  const attendees =
-    rosterState.requestKey === activeKey ? rosterState.attendees : []
+  const attendees = useMemo(
+    () => (rosterState.requestKey === activeKey ? rosterState.attendees : []),
+    [rosterState.requestKey, rosterState.attendees, activeKey]
+  )
 
   const filteredAttendees = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
