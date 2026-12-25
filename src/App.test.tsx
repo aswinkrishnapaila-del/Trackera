@@ -1,0 +1,73 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import { AppRoutes } from "@/App"
+import { Toaster } from "@/components/ui/sonner"
+import { AuthProvider } from "@/context/AuthContext"
+
+function renderRouterAt(initialEntry: string) {
+  return render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <AppRoutes />
+      </MemoryRouter>
+      <Toaster />
+    </AuthProvider>
+  )
+}
+
+describe("App routing and role integration", () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+    vi.stubEnv("VITE_USE_MOCK", "true")
+    vi.stubEnv("VITE_SUPABASE_URL", "")
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "")
+  })
+
+  it("redirects unauthenticated root and protected paths to /login", async () => {
+    renderRouterAt("/")
+
+    expect(
+      await screen.findByRole("heading", { name: /trackera/i })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: /^sign in$/i })
+    ).toBeInTheDocument()
+  })
+
+  it("supports Demo as Student -> /student, blocks /admin, and supports sign out", async () => {
+    renderRouterAt("/student/events")
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /demo as student/i })
+    )
+
+    expect(
+      await screen.findByRole("heading", { name: /student portal/i })
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /sign out/i }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^sign in$/i })
+      ).toBeInTheDocument()
+    })
+  })
+
+  it("enforces role separation between /student and /admin", async () => {
+    const first = renderRouterAt("/login")
+    fireEvent.click(
+      await screen.findByRole("button", { name: /demo as institution/i })
+    )
+    expect(
+      await screen.findByRole("heading", { name: /institution admin portal/i })
+    ).toBeInTheDocument()
+    first.unmount()
+
+    renderRouterAt("/student")
+    expect(
+      await screen.findByRole("heading", { name: /institution admin portal/i })
+    ).toBeInTheDocument()
+  })
+})

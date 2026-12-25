@@ -1,0 +1,86 @@
+# Trackera — Error & Resolution Log
+
+This document records every error encountered during project setup, the foundational data layer, and the authentication/routing implementation, along with verified root causes and applied solutions.
+
+---
+
+## 1. `pnpm` Symlink Failure on `exFAT` (`os error 1: Incorrect function`)
+- **What occurred:** Running `pnpm add` in `f:\trackera` failed during package linking with:
+  `Failed to create symlink at "F:\trackera\node_modules\.pnpm\...": Incorrect function. (os error 1)`
+- **Why:** Drive `F:` is formatted as `exFAT`, which does not support symlinks or NTFS junctions used by pnpm's default `isolated` node_modules layout. Additionally, `pnpm` v12 ignored `node-linker=hoisted` inside `.npmrc`.
+- **Solution:** Configured `nodeLinker: hoisted` directly in [pnpm-workspace.yaml](../../pnpm-workspace.yaml) (`pnpm config set --location project nodeLinker hoisted`), cleared the partial `node_modules` directory, and reinstalled packages cleanly.
+
+---
+
+## 2. Incomplete Step 0 Dependencies Placed in Parent Directory
+- **What occurred:** `@supabase/supabase-js`, `react-router-dom`, and `workbox-*` packages existed under `F:\node_modules\.pnpm` instead of `F:\trackera\package.json`, while `src/App.tsx` imported `@/components/ui/button` before `components.json` or UI primitives existed.
+- **Why:** Initial package installation was run from `F:\` rather than `F:\trackera`, and `shadcn init` had not completed.
+- **Solution:** Installed all required runtime/dev packages inside `F:\trackera`, ran `shadcn@latest init -t vite -b radix -p nova` and `shadcn@latest add`, and used `sonner` in place of the deprecated `shadcn` `toast` component.
+
+---
+
+## 3. Git Dubious Ownership on `exFAT`
+- **What occurred:** Running `git` inside `F:/trackera` failed with:
+  `fatal: detected dubious ownership in repository at 'F:/trackera' ... 'F:/trackera' is on a file system that does not record ownership`
+- **Why:** `exFAT` does not store Windows file-ownership metadata, causing Git's `safe.directory` guard to reject commands.
+- **Solution:** Supplied `GIT_CONFIG_COUNT=1` with `safe.directory=F:/trackera` in command invocations (or persistently via `git config --global --add safe.directory F:/trackera`) and set repo-local `user.name`.
+
+---
+
+## 4. `tsc -b` Union Narrowing Failure on `getSession` Mock (`TS2345`)
+- **What occurred:** `src/lib/api.live.test.ts` passed `tsc --noEmit` initially (because root `tsconfig.json` uses `"files": []` project references) but failed `tsc -b && vite build` with `TS2345` on `vi.spyOn(supabase.auth, "getSession").mockResolvedValue(...)`.
+- **Why:** `@supabase/supabase-js`'s `getSession()` returns a discriminated union (`{ data: { session: Session }; error: null } | { data: { session: null }; error: null | AuthError }`), so passing `{ session: Session | null }` violated strict union assignment.
+- **Solution:** Branched `mockSession` in [src/lib/api.live.test.ts](../src/lib/api.live.test.ts) between the authenticated `Session` branch and the `session: null` branch, and standardized verification on `tsc -b`.
+
+---
+
+## 5. Eager Supabase Client Import & Live-Mode Error Leaks in `src/lib/api.ts`
+- **What occurred:**
+  1. Importing `src/lib/api.ts` in mock mode (`VITE_USE_MOCK=true`) crashed whenever `VITE_SUPABASE_URL` or `VITE_SUPABASE_ANON_KEY` was blank.
+  2. Public `GET /events` and `GET /events/:id` threw `401` if `supabase.auth.getSession()` returned a stale-session error.
+  3. Non-void `requestApi<T>` calls could return `undefined as T` on empty `200`/`204` responses or leak raw `TypeError`/`SyntaxError` exceptions instead of `ApiError`.
+- **Why:** Static top-level `import { supabase } from "@/lib/supabase"` triggered credential validation at module evaluation time before `isMockMode()` ran, and `requestApi` did not wrap `fetch`/`JSON.parse` or guard non-empty JSON responses.
+- **Solution:** Replaced the static import in [src/lib/api.ts](../src/lib/api.ts) with a lazy `await import("@/lib/supabase")` inside `getAccessToken()`, returned `null` on session error when `requireAuth` is `false`, added `allowEmpty?: boolean`, and wrapped transport/JSON failures in `ApiError`.
+
+---
+
+## 6. Mobbin MCP Refusal (`Mobbin MCP requires a paid plan`)
+- **What occurred:** Querying Mobbin for tabbed authentication screen references returned `Mobbin MCP requires a paid plan`.
+- **Why:** The connected Mobbin account tier does not include MCP search access.
+- **Solution:** Switched UI pattern lookup to `search_web` for `shadcn/ui` tabbed Login/Sign Up accessibility and UX guidelines (`aria-label` on `TabsList`, no input auto-focus on tab switch, `aria-invalid` + `aria-live="polite"` error alerts, and `autoComplete` hints).
+
+---
+
+## 7. `AuthContext` Async Listener Timing & `TOKEN_REFRESHED` Flash
+- **What occurred:** `AuthContext.test.tsx` timed out at `loading === true` when invoking the mocked `onAuthStateChange` callback immediately after `renderHook`, and `AuthProvider` risked flashing `loading = true` during background `TOKEN_REFRESHED` events.
+- **Why:** Lazy `await import("@/lib/supabase")` registers `onAuthStateChange` asynchronously on a microtask, and `useEffect` depending on the full `session.user` object reference re-triggers loading whenever Supabase refreshes tokens and allocates a new user object.
+- **Solution:** Tracked `liveUser?.id` in [src/context/AuthContext.tsx](../src/context/AuthContext.tsx) while skipping `setProfileLoading(true)` when `liveProfile?.id === liveUserId`, and waited for `onAuthStateChange` registration in [src/context/AuthContext.test.tsx](../src/context/AuthContext.test.tsx).
+
+---
+
+## 8. `Toaster` Theme Hook Mismatch & Missing `window.matchMedia` in `jsdom`
+- **What occurred:** `shadcn` generated `src/components/ui/sonner.tsx` with `useTheme` from `next-themes` instead of local `@/components/theme-provider`, while local `useTheme()` throws outside `<ThemeProvider>` in isolated component tests. Additionally, `jsdom` omits `window.matchMedia` needed by `ThemeProvider`/`sonner`.
+- **Why:** `shadcn` assumes `next-themes` by default (`src/main.tsx` mounts `ThemeProvider` instead), and `jsdom` does not implement media queries.
+- **Solution:** Added `useOptionalTheme` in [src/components/theme-provider.tsx](../src/components/theme-provider.tsx), wired [src/components/ui/sonner.tsx](../src/components/ui/sonner.tsx) to it with a `"system"` fallback, and polyfilled `window.matchMedia` in [src/test/setup.ts](../src/test/setup.ts).
+
+---
+
+## 9. `exFAT` Volume Corruption (`Full Repair Needed`) on `F:\trackera\src\context\AuthContext.tsx`
+- **What occurred:** Editing `src/context/AuthContext.tsx` failed with `The volume for a file has been externally altered so that the opened file is no longer valid` and `The file or directory is corrupted and unreadable`, leaving an unreadable `0`-byte entry. `Get-Volume -DriveLetter F` reported `HealthStatus: Warning` and `OperationalStatus: Full Repair Needed`.
+- **Why:** Corrupted `exFAT` directory/allocation metadata on drive `F:` prevented safe file creation and handle resolution.
+- **Solution:** Halted writes immediately, confirmed Git object integrity with `git fsck --full`, repaired drive `F:` via elevated `chkdsk F: /f` until `Get-Volume -DriveLetter F` reported `HealthStatus: Healthy` / `OperationalStatus: OK`, and recreated `src/context/AuthContext.tsx`.
+
+---
+
+## 10. Compound Navigation Test Failures in `AuthPage.test.tsx`
+- **What occurred:** Tests in `AuthPage.test.tsx` that performed Student Sign Up or `"Demo as Student"` and then queried Institution controls on the same render failed because `AuthPage` had already navigated to `/student`.
+- **Why:** Two mutually exclusive navigation flows were tested sequentially inside one `MemoryRouter` render.
+- **Solution:** Split Student and Institution sign-up/demo assertions into isolated tests in [src/pages/AuthPage.test.tsx](../src/pages/AuthPage.test.tsx).
+
+---
+
+## 11. `eslint-plugin-react-hooks` v7 `react-hooks/set-state-in-effect` in `AuthContext.tsx`
+- **What occurred:** `pnpm run lint` failed on [src/context/AuthContext.tsx](../src/context/AuthContext.tsx) with:
+  `error Error: Calling setState synchronously within an effect can trigger cascading renders (react-hooks/set-state-in-effect)`
+- **Why:** Resetting `setLiveProfile(null)` / `setProfileLoading(false)` synchronously inside the `useEffect` body when `liveUser` was `null` triggers React Compiler / React Hooks v7 cascading-render lint rules.
+- **Solution:** Moved empty-session state reset into the external `onAuthStateChange` subscription callback and `signOut`, stored `{ userId, profile, loaded }` after `await` in the async profile loader, and derived `loading` and `liveProfile` directly during render without synchronous `setState` in `useEffect`.

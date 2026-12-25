@@ -169,8 +169,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [mockProfile, setMockProfile] = useState<Profile | null>(
     initialMockProfile
   )
-  const [liveProfile, setLiveProfile] = useState<Profile | null>(null)
-  const [profileLoading, setProfileLoading] = useState<boolean>(false)
+  const [profileState, setProfileState] = useState<{
+    userId: string | null
+    profile: Profile | null
+    loaded: boolean
+  }>({ userId: null, profile: null, loaded: false })
 
   useEffect(() => {
     if (mockMode) {
@@ -193,6 +196,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               return
             }
             setSession(nextSession)
+            if (!nextSession?.user) {
+              setProfileState({ userId: null, profile: null, loaded: true })
+            }
             setAuthInitialized(true)
           }
         )
@@ -214,29 +220,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [mockMode])
 
   const liveUser = session?.user ?? null
-  const liveUserId = liveUser?.id ?? null
 
   useEffect(() => {
-    if (mockMode || !authInitialized) {
-      return
-    }
-
-    if (!liveUser || !liveUserId) {
-      setLiveProfile(null)
-      setProfileLoading(false)
+    if (mockMode || !authInitialized || !liveUser) {
       return
     }
 
     let cancelled = false
-    setProfileLoading((prev) => (liveProfile?.id === liveUserId ? prev : true))
+    const targetUser = liveUser
 
     void (async () => {
+      let resolved: Profile | null = null
       try {
         const { supabase } = await import("@/lib/supabase")
         const { data, error } = await supabase
           .from("profiles")
           .select("id, email, full_name, role, department, institution_name")
-          .eq("id", liveUserId)
+          .eq("id", targetUser.id)
           .maybeSingle()
 
         if (cancelled) {
@@ -245,32 +245,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (error) {
           console.error("Failed to fetch user profile:", error)
-          setLiveProfile(profileFromUserMetadata(liveUser))
-          return
+          resolved = profileFromUserMetadata(targetUser)
+        } else {
+          resolved =
+            normalizeProfileRow(data, targetUser) ??
+            profileFromUserMetadata(targetUser)
         }
-
-        setLiveProfile(
-          normalizeProfileRow(data, liveUser) ??
-            profileFromUserMetadata(liveUser)
-        )
       } catch (error) {
         if (!cancelled) {
           console.error("Unexpected error resolving user profile:", error)
-          setLiveProfile(profileFromUserMetadata(liveUser))
+          resolved = profileFromUserMetadata(targetUser)
         }
-      } finally {
-        if (!cancelled) {
-          setProfileLoading(false)
-        }
+      }
+
+      if (!cancelled) {
+        setProfileState({
+          userId: targetUser.id,
+          profile: resolved,
+          loaded: true,
+        })
       }
     })()
 
     return () => {
       cancelled = true
     }
-    // Intentionally track liveUserId so background TOKEN_REFRESHED silently refreshes without flashing loading.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mockMode, authInitialized, liveUserId])
+  }, [mockMode, authInitialized, liveUser])
 
   const switchMockRole = useCallback((role: UserRole) => {
     if (!isMockMode()) {
@@ -456,7 +456,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await supabase.auth.signOut({ scope: "local" })
     }
     setSession(null)
-    setLiveProfile(null)
+    setProfileState({ userId: null, profile: null, loaded: true })
   }, [])
 
   const user = useMemo(() => {
@@ -465,6 +465,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     return liveUser
   }, [mockMode, mockProfile, liveUser])
+
+  const liveProfile =
+    liveUser && profileState.userId === liveUser.id
+      ? profileState.profile
+      : null
+  const profileLoading = Boolean(
+    liveUser && (!profileState.loaded || profileState.userId !== liveUser.id)
+  )
 
   const profile = mockMode ? mockProfile : liveProfile
   const loading = mockMode ? false : !authInitialized || profileLoading
