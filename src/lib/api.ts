@@ -327,12 +327,19 @@ export async function updateEvent(
     ...(payload.organizer_name !== undefined
       ? { organizer_name: payload.organizer_name }
       : {}),
-    ...(payload.poster_url !== undefined
+    ...(typeof payload.poster_url === "string"
       ? { poster_url: payload.poster_url }
       : {}),
-    ...(payload.max_capacity !== undefined
+    ...(typeof payload.max_capacity === "number"
       ? { max_capacity: payload.max_capacity }
       : {}),
+  }
+
+  if (payload.poster_url === null) {
+    delete updated.poster_url
+  }
+  if (payload.max_capacity === null) {
+    delete updated.max_capacity
   }
 
   store.events[index] = updated

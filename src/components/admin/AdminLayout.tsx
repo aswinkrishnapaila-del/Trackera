@@ -164,6 +164,9 @@ export function AdminLayout() {
   }, [])
 
   const addOrReplaceEvent = useCallback((saved: CampusEvent) => {
+    // Invalidate any earlier pending catalog fetch so it cannot overwrite this mutation.
+    requestCounterRef.current += 1
+    setLoading(false)
     setEvents((prev) => {
       const exists = prev.some((item) => item.id === saved.id)
       if (!exists) {
@@ -174,6 +177,8 @@ export function AdminLayout() {
   }, [])
 
   const removeEvent = useCallback((id: string) => {
+    requestCounterRef.current += 1
+    setLoading(false)
     setEvents((prev) => prev.filter((item) => item.id !== id))
   }, [])
 

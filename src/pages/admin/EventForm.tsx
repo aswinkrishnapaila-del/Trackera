@@ -67,9 +67,7 @@ function EventFormInner({
   const [time, setTime] = useState(initialEvent?.time ?? "")
   const [location, setLocation] = useState(initialEvent?.location ?? "")
   const [maxCapacity, setMaxCapacity] = useState(
-    initialEvent?.max_capacity !== undefined
-      ? String(initialEvent.max_capacity)
-      : ""
+    initialEvent?.max_capacity != null ? String(initialEvent.max_capacity) : ""
   )
   const [description, setDescription] = useState(
     initialEvent?.description ?? ""
@@ -173,20 +171,24 @@ function EventFormInner({
 
     try {
       let resolvedPosterUrl = existingPosterUrl.trim() || undefined
+      let pendingMockBlob = false
 
       if (selectedFile) {
         if (import.meta.env.VITE_USE_MOCK === "true") {
           resolvedPosterUrl =
             localPreviewUrl ?? (await uploadEventPoster(selectedFile))
-          // Preserve submitted object URL so in-session feeds render the uploaded preview.
-          unsubmittedPreviewRef.current = null
+          pendingMockBlob = true
         } else {
-          resolvedPosterUrl = await uploadEventPoster(selectedFile)
+          const uploadedUrl = await uploadEventPoster(selectedFile)
+          resolvedPosterUrl = uploadedUrl
+          setExistingPosterUrl(uploadedUrl)
+          setSelectedFile(null)
+          setLocalPreviewUrl(null)
           revokePendingPreview()
         }
       }
 
-      const payload = {
+      const baseFields = {
         title: trimmedTitle,
         category,
         organizer_name: trimmedOrganizer,
@@ -194,19 +196,28 @@ function EventFormInner({
         time: trimmedTime,
         location: trimmedLocation,
         description: trimmedDescription,
-        ...(parsedCapacity !== undefined
-          ? { max_capacity: parsedCapacity }
-          : {}),
-        ...(resolvedPosterUrl ? { poster_url: resolvedPosterUrl } : {}),
       }
 
       const saved =
         isEditMode && initialEvent
-          ? await updateEvent(initialEvent.id, payload)
+          ? await updateEvent(initialEvent.id, {
+              ...baseFields,
+              max_capacity: parsedCapacity ?? null,
+              poster_url: resolvedPosterUrl ?? null,
+            })
           : await createEvent({
-              ...payload,
+              ...baseFields,
+              ...(parsedCapacity !== undefined
+                ? { max_capacity: parsedCapacity }
+                : {}),
+              ...(resolvedPosterUrl ? { poster_url: resolvedPosterUrl } : {}),
               ...(creatorId ? { created_by: creatorId } : {}),
             })
+
+      if (pendingMockBlob) {
+        // Transfer ownership of the uploaded mock preview URL only after saving succeeds.
+        unsubmittedPreviewRef.current = null
+      }
 
       onSaved(saved)
       toast.success(
@@ -249,7 +260,11 @@ function EventFormInner({
 
       <Card className="rounded-2xl border-border/70 p-0 shadow-xs">
         <CardContent className="p-6">
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
+          <form
+            noValidate
+            onSubmit={(e) => void handleSubmit(e)}
+            className="space-y-6"
+          >
             {formError ? (
               <div
                 role="alert"
@@ -434,9 +449,7 @@ function EventFormInner({
   )
 }
 
-/** Create & Edit Campus Event page wired into `/admin/create` and `/admin/edit/:id`. */
-export function EventForm() {
-  const { id } = useParams<{ id?: string }>()
+function EventFormLoader({ id }: { id?: string }) {
   const { profile } = useAuth()
   const { events, addOrReplaceEvent } = useAdminEvents()
 
@@ -548,4 +561,10 @@ export function EventForm() {
       onSaved={addOrReplaceEvent}
     />
   )
+}
+
+/** Create & Edit Campus Event page wired into `/admin/create` and `/admin/edit/:id`. */
+export function EventForm() {
+  const { id } = useParams<{ id?: string }>()
+  return <EventFormLoader key={id ?? "create"} id={id} />
 }

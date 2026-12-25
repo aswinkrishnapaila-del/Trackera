@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { BroadcastPushModal } from "@/components/admin/BroadcastPushModal"
 import * as api from "@/lib/api"
-import type { CampusEvent } from "@/types"
+import type { CampusEvent, PushBroadcastResult } from "@/types"
 
 const EVENT_TARGET: CampusEvent = {
   id: "evt-push-1",
@@ -117,5 +117,64 @@ describe("BroadcastPushModal", () => {
       /push gateway unavailable/i
     )
     expect(toastError).toHaveBeenCalledWith("Push gateway unavailable")
+  })
+
+  it("rejects unsafe target URLs and blocks dismissal while sending", async () => {
+    let resolvePush!: (value: PushBroadcastResult) => void
+    const broadcastSpy = vi.spyOn(api, "sendPushBroadcast").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePush = resolve
+        })
+    )
+    const onOpenChange = vi.fn()
+
+    render(<BroadcastPushModal open onOpenChange={onOpenChange} />)
+
+    fireEvent.change(screen.getByLabelText(/notification title/i), {
+      target: { value: "Safety Check" },
+    })
+    fireEvent.change(screen.getByLabelText(/message body/i), {
+      target: { value: "Testing URL validation." },
+    })
+    fireEvent.change(screen.getByLabelText(/target url/i), {
+      target: { value: "javascript:alert(1)" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /send broadcast/i }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/target url/i)
+    expect(broadcastSpy).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/target url/i), {
+      target: { value: "//evil.example/phish" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /send broadcast/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(/target url/i)
+    expect(broadcastSpy).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/target url/i), {
+      target: { value: "/student/my-events" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /send broadcast/i }))
+
+    await waitFor(() => {
+      expect(broadcastSpy).toHaveBeenCalledTimes(1)
+    })
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" })
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    resolvePush({
+      success: true,
+      sent_count: 5,
+      payload: {
+        title: "Safety Check",
+        body: "Testing URL validation.",
+        url: "/student/my-events",
+      },
+    })
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    })
   })
 })

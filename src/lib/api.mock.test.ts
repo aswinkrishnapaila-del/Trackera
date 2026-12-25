@@ -109,6 +109,15 @@ describe("api (mock mode)", () => {
     expect(updated.location).toBe("Auditorium B")
     expect(updated.category).toBe("Tech")
 
+    const cleared = await resolveWithMockLatency(
+      api.updateEvent(created.id, {
+        max_capacity: null,
+        poster_url: null,
+      })
+    )
+    expect(cleared.max_capacity).toBeUndefined()
+    expect(cleared.poster_url).toBeUndefined()
+
     await resolveWithMockLatency(api.deleteEvent(created.id))
 
     const eventsAfterDelete = await resolveWithMockLatency(api.getEvents())

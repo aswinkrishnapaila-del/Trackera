@@ -303,4 +303,104 @@ describe("EventForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/required/i)
     expect(createSpy).not.toHaveBeenCalled()
   })
+
+  it("sends null for cleared max_capacity and removed poster_url in Edit mode", async () => {
+    const updateSpy = vi.spyOn(api, "updateEvent").mockResolvedValue({
+      ...EXISTING_EVENT,
+      max_capacity: undefined,
+      poster_url: undefined,
+    })
+
+    renderEventForm("/admin/edit/evt-edit-1")
+
+    expect(await screen.findByLabelText(/event title/i)).toHaveValue(
+      "Robotics Showcase"
+    )
+    fireEvent.click(screen.getByRole("button", { name: /remove poster/i }))
+    fireEvent.change(screen.getByLabelText(/max capacity/i), {
+      target: { value: "" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        "evt-edit-1",
+        expect.objectContaining({
+          max_capacity: null,
+          poster_url: null,
+        })
+      )
+    })
+  })
+
+  it("reuses uploaded public URL without duplicate Supabase upload when createEvent fails and retries", async () => {
+    vi.stubEnv("VITE_USE_MOCK", "false")
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:temp-preview")
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    mockStorageUpload.mockResolvedValue({
+      data: {
+        id: "1",
+        path: "posters/live-banner.png",
+        fullPath: "event-posters/posters/live-banner.png",
+      },
+      error: null,
+    })
+    mockStorageGetPublicUrl.mockReturnValue({
+      data: {
+        publicUrl: "https://cdn.trackera.test/posters/live-banner.png",
+      },
+    })
+    const createSpy = vi
+      .spyOn(api, "createEvent")
+      .mockRejectedValueOnce(new Error("Temporary save error"))
+      .mockResolvedValueOnce({
+        ...EXISTING_EVENT,
+        id: "evt-live-retry",
+        poster_url: "https://cdn.trackera.test/posters/live-banner.png",
+      })
+
+    renderEventForm("/admin/create")
+
+    fireEvent.change(screen.getByLabelText(/event title/i), {
+      target: { value: "Retry Symposium" },
+    })
+    fireEvent.change(screen.getByLabelText(/^date$/i), {
+      target: { value: "2027-05-01" },
+    })
+    fireEvent.change(screen.getByLabelText(/^time$/i), {
+      target: { value: "10:00 AM" },
+    })
+    fireEvent.change(screen.getByLabelText(/location/i), {
+      target: { value: "Main Auditorium" },
+    })
+    fireEvent.change(screen.getByLabelText(/description/i), {
+      target: { value: "Testing retry safety." },
+    })
+    const posterFile = new File([new Uint8Array(512)], "retry.png", {
+      type: "image/png",
+    })
+    fireEvent.change(screen.getByLabelText(/poster image/i), {
+      target: { files: [posterFile] },
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: /publish event/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /temporary save error/i
+    )
+    expect(screen.getByAltText(/poster preview/i)).toHaveAttribute(
+      "src",
+      "https://cdn.trackera.test/posters/live-banner.png"
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: /publish event/i }))
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(2)
+    })
+    expect(mockStorageUpload).toHaveBeenCalledTimes(1)
+    expect(createSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        poster_url: "https://cdn.trackera.test/posters/live-banner.png",
+      })
+    )
+  })
 })

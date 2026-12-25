@@ -58,10 +58,21 @@ export type CreateEventPayload = Omit<
   created_by?: string
 }
 
-/** Partial payload accepted when updating an existing campus event. */
+/** Partial payload accepted when updating an existing campus event. Passing null clears optional fields. */
 export type UpdateEventPayload = Partial<
-  Omit<CampusEvent, "id" | "rsvp_count" | "is_rsvped" | "created_by">
->
+  Omit<
+    CampusEvent,
+    | "id"
+    | "rsvp_count"
+    | "is_rsvped"
+    | "created_by"
+    | "poster_url"
+    | "max_capacity"
+  >
+> & {
+  poster_url?: string | null
+  max_capacity?: number | null
+}
 
 /** Normalized result returned after toggling an event RSVP. */
 export interface ToggleRsvpResponse {

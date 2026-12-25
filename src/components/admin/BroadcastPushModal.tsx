@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { BellRing, Loader2, Send, Smartphone } from "lucide-react"
 import { toast } from "sonner"
 
@@ -24,21 +24,47 @@ interface BroadcastPushModalProps {
   onOpenChange: (open: boolean) => void
 }
 
+function isSafeTargetUrl(url: string): boolean {
+  if (/^\/(?!\/)/.test(url)) {
+    return true
+  }
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+  } catch {
+    return false
+  }
+}
+
 function BroadcastPushForm({
   event,
+  submitting,
+  onSubmittingChange,
   onClose,
 }: {
   event?: CampusEvent | null
+  submitting: boolean
+  onSubmittingChange: (submitting: boolean) => void
   onClose: () => void
 }) {
   const [title, setTitle] = useState(event?.title ?? "")
   const [body, setBody] = useState("")
   const [targetUrl, setTargetUrl] = useState("/student")
-  const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (submitting) {
+      return
+    }
 
     const trimmedTitle = title.trim()
     const trimmedBody = body.trim()
@@ -49,7 +75,14 @@ function BroadcastPushForm({
       return
     }
 
-    setSubmitting(true)
+    if (!isSafeTargetUrl(normalizedUrl)) {
+      setErrorMessage(
+        "Target URL must be a relative path (e.g. /student) or valid http(s) URL."
+      )
+      return
+    }
+
+    onSubmittingChange(true)
     setErrorMessage(null)
 
     try {
@@ -65,14 +98,18 @@ function BroadcastPushForm({
           result.sent_count === 1 ? "device" : "devices"
         }.`
       )
-      onClose()
+      if (mountedRef.current) {
+        onClose()
+      }
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to send push broadcast."
-      setErrorMessage(message)
+      if (mountedRef.current) {
+        setErrorMessage(message)
+      }
       toast.error(message)
     } finally {
-      setSubmitting(false)
+      onSubmittingChange(false)
     }
   }
 
@@ -128,7 +165,10 @@ function BroadcastPushForm({
             <Input
               id="push-url"
               value={targetUrl}
-              onChange={(e) => setTargetUrl(e.target.value)}
+              onChange={(e) => {
+                setTargetUrl(e.target.value)
+                if (errorMessage) setErrorMessage(null)
+              }}
               placeholder="/student"
             />
           </div>
@@ -210,9 +250,21 @@ export function BroadcastPushModal({
   open,
   onOpenChange,
 }: BroadcastPushModalProps) {
+  const [submitting, setSubmitting] = useState(false)
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen && submitting) {
+      return
+    }
+    onOpenChange(nextOpen)
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        showCloseButton={!submitting}
+        className="max-h-[90svh] overflow-y-auto sm:max-w-2xl"
+      >
         <DialogHeader>
           <DialogTitle>
             {event ? `Push Alert: ${event.title}` : "Campus-Wide Push Alert"}
@@ -228,6 +280,8 @@ export function BroadcastPushModal({
           <BroadcastPushForm
             key={event?.id ?? "campus-wide"}
             event={event}
+            submitting={submitting}
+            onSubmittingChange={setSubmitting}
             onClose={() => onOpenChange(false)}
           />
         ) : null}

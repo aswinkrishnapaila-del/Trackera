@@ -58,7 +58,7 @@ function makeAuthState(
 }
 
 function ProbeDashboard() {
-  const { events, loading, removeEvent } = useAdminEvents()
+  const { events, loading, addOrReplaceEvent, removeEvent } = useAdminEvents()
   if (loading) {
     return <div>Loading admin context</div>
   }
@@ -67,6 +67,18 @@ function ProbeDashboard() {
       <span data-testid="admin-probe-count">{events.length}</span>
       <button type="button" onClick={() => removeEvent("evt-1")}>
         Remove First
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          addOrReplaceEvent({
+            ...SAMPLE_EVENTS[0],
+            id: "evt-added",
+            title: "Added Event",
+          })
+        }
+      >
+        Add Mock Event
       </button>
     </div>
   )
@@ -157,5 +169,57 @@ describe("AdminLayout", () => {
       within(drawer).getByRole("link", { name: /^create event$/i })
     )
     expect(await screen.findByText("Create Event View")).toBeInTheDocument()
+  })
+
+  it("ignores stale getEvents responses resolved after addOrReplaceEvent mutation", async () => {
+    let resolveStale!: (rows: CampusEvent[]) => void
+    const getEventsSpy = vi.spyOn(api, "getEvents").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve
+        })
+    )
+
+    function MutationRaceTrigger() {
+      const { events, addOrReplaceEvent } = useAdminEvents()
+      return (
+        <div>
+          <span data-testid="race-count">{events.length}</span>
+          <button
+            type="button"
+            onClick={() =>
+              addOrReplaceEvent({
+                ...SAMPLE_EVENTS[0],
+                id: "evt-created-while-loading",
+                title: "Newly Created Event",
+              })
+            }
+          >
+            Mutate While Loading
+          </button>
+        </div>
+      )
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/admin"]}>
+        <Routes>
+          <Route path="/admin" element={<AdminLayout />}>
+            <Route index element={<MutationRaceTrigger />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    )
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /mutate while loading/i })
+    )
+    expect(screen.getByTestId("race-count")).toHaveTextContent("1")
+
+    resolveStale([])
+    await waitFor(() => {
+      expect(getEventsSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(screen.getByTestId("race-count")).toHaveTextContent("1")
   })
 })

@@ -141,3 +141,19 @@ This document records every error encountered during project setup, the foundati
   5. `<Input type="search">` rendered native WebKit clear glyphs beside the custom `size-6` clear button in `StudentFeed`.
 - **Why:** Permission state was conflated with persisted subscription readiness, overlay classes passed to `cn()` collided on background tokens, and Safari timing/WebKit search CSS details were unhandled.
 - **Solution:** Tracked `notificationPermission` separately from `pushSubscribed` with a `"Setup Needed"` state and `"Retry Push Setup"` button in [src/components/student/StudentLayout.tsx](../src/components/student/StudentLayout.tsx); wrapped poster badges in opaque `bg-background/90` pills in [EventCard.tsx](../src/components/student/EventCard.tsx) and [EventDetailModal.tsx](../src/components/student/EventDetailModal.tsx); added a high-contrast `DialogClose` button over the poster; added `:SS` parsing and deferred `URL.revokeObjectURL` (`1000ms`) in [src/lib/ics.ts](../src/lib/ics.ts); and hid WebKit search cancel icons with a `size-9` clear button in [StudentFeed.tsx](../src/pages/student/StudentFeed.tsx).
+
+---
+
+## 17. Institution Portal Review Fixes (`EventForm` Clear/Retry, `BroadcastPushModal` URL/Close Guard, Race Safety)
+
+- **What occurred:** Dual review (`Admin Portal Code Reviewer` + CodeRabbit CLI) caught one Critical and three Important issues:
+  1. **Critical:** Editing an existing event and clearing `Max Capacity` or clicking `"Remove poster"` omitted those keys in `updateEvent()`, silently retaining old `max_capacity` and `poster_url` values in mock/partial-update APIs while showing `"Updated ..."`.
+  2. **Important:** `EventForm` released or revoked `blob:` preview URLs before `createEvent`/`updateEvent` completed, causing duplicate Supabase uploads on save retry and broken previews.
+  3. **Important:** `BroadcastPushModal` passed unvalidated `targetUrl` values (`javascript:`, `//evil.example`) to `sendPushBroadcast()` and allowed Escape/backdrop dismissal mid-request to call stale `onClose()`.
+  4. **Race / Stale State:** An initial `getEvents()` response in `AdminLayout` resolving after a mutation could overwrite the mutated event array, and `AdminDashboard`'s `Upcoming Events` reference clock remained frozen at mount time.
+- **Why:** `UpdateEventPayload` lacked explicit `null` clearing semantics, preview lifecycle cleanup ran optimistically prior to API resolution, `targetUrl` skipped scheme validation, and `addOrReplaceEvent`/`removeEvent` did not advance `requestCounterRef`.
+- **Solution:**
+  - Extended [UpdateEventPayload](file:///f:/trackera/src/types/index.ts) (`poster_url?: string | null`, `max_capacity?: number | null`), updated `updateEvent()` in [api.ts](file:///f:/trackera/src/lib/api.ts) to delete cleared fields when `null` is passed, and sent explicit `null` values on cleared fields in [EventForm.tsx](file:///f:/trackera/src/pages/admin/EventForm.tsx).
+  - Updated [EventForm.tsx](file:///f:/trackera/src/pages/admin/EventForm.tsx) with a keyed `EventFormLoader`, `noValidate` inline alerts, deferred mock `blob:` ownership transfer until save resolves, and immediate `existingPosterUrl` transition on live Supabase upload so failed save retries reuse the uploaded public URL.
+  - Added relative/http(s) `isSafeTargetUrl()` validation and `submitting` close-guarding in [BroadcastPushModal.tsx](file:///f:/trackera/src/components/admin/BroadcastPushModal.tsx).
+  - Incremented `requestCounterRef` in [AdminLayout.tsx](file:///f:/trackera/src/components/admin/AdminLayout.tsx) mutations and added a 60s clock interval in [AdminDashboard.tsx](file:///f:/trackera/src/pages/admin/AdminDashboard.tsx).

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   CalendarDays,
   Clock,
@@ -48,7 +48,17 @@ import type { CampusEvent } from "@/types"
 export function AdminDashboard() {
   const { events, loading, error, reloadEvents, removeEvent } = useAdminEvents()
 
-  const [referenceNowMs] = useState(() => Date.now())
+  const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setReferenceNowMs(Date.now())
+    }, 60_000)
+
+    return () => {
+      window.clearInterval(intervalId)
+    }
+  }, [])
   const [searchQuery, setSearchQuery] = useState("")
   const [attendeeTarget, setAttendeeTarget] = useState<CampusEvent | null>(null)
   const [broadcastTarget, setBroadcastTarget] = useState<CampusEvent | null>(
