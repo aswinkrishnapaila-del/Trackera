@@ -37,6 +37,11 @@ describe("EventDetailModal", () => {
     expect(
       screen.getByRole("heading", { name: "Design Systems Lab" })
     ).toBeInTheDocument()
+    const categoryBadge = screen.getByText("Workshop")
+    expect(categoryBadge.parentElement?.className).toContain("bg-background/90")
+    expect(
+      screen.getByRole("button", { name: /^close$/i }).className
+    ).toContain("bg-background/90")
     expect(
       screen.getByText(/component tokens, responsive layouts/i)
     ).toBeInTheDocument()

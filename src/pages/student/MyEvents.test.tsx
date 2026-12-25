@@ -99,6 +99,7 @@ describe("MyEvents", () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -118,6 +119,8 @@ describe("MyEvents", () => {
   })
 
   it("cancels an RSVP and downloads a client-side .ics calendar file", () => {
+    vi.useFakeTimers()
+
     const toggleEventRsvp = vi.fn().mockResolvedValue(undefined)
     mockUseStudentEvents.mockReturnValue(makeContext({ toggleEventRsvp }))
     const createObjectURL = vi
@@ -140,6 +143,7 @@ describe("MyEvents", () => {
     )
     expect(createObjectURL).toHaveBeenCalledTimes(1)
     expect(clickSpy).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:my-events-ics")
   })
 

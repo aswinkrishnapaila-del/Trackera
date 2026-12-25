@@ -5,6 +5,7 @@ import {
   MapPin,
   UserRound,
   Users,
+  X,
 } from "lucide-react"
 
 import {
@@ -15,6 +16,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -56,7 +58,10 @@ export function EventDetailModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto p-0 sm:max-w-xl">
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[90svh] overflow-y-auto p-0 sm:max-w-xl"
+      >
         <div className="relative aspect-[16/9] w-full overflow-hidden rounded-t-xl">
           <EventPoster
             title={event.title}
@@ -64,15 +69,28 @@ export function EventDetailModal({
             posterUrl={event.poster_url}
             className="h-full w-full"
           />
-          <Badge
-            variant="outline"
-            className={cn(
-              "absolute top-3 left-3 border bg-background/90 font-semibold backdrop-blur-md",
-              getCategoryBadgeClass(event.category)
-            )}
-          >
-            {event.category}
-          </Badge>
+          <span className="absolute top-3 left-3 inline-flex rounded-full bg-background/90 shadow-xs backdrop-blur-md">
+            <Badge
+              variant="outline"
+              className={cn(
+                "border font-semibold",
+                getCategoryBadgeClass(event.category)
+              )}
+            >
+              {event.category}
+            </Badge>
+          </span>
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              aria-label="Close"
+              className="absolute top-3 right-3 z-10 size-9 rounded-full bg-background/90 text-foreground shadow-md backdrop-blur-md hover:bg-background"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </DialogClose>
         </div>
 
         <div className="space-y-4 p-5">

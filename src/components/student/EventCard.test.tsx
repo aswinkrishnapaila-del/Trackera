@@ -27,7 +27,9 @@ describe("EventCard", () => {
     )
 
     expect(screen.getByText("HackCampus 2027")).toBeInTheDocument()
-    expect(screen.getByText("Tech")).toBeInTheDocument()
+    const categoryBadge = screen.getByText("Tech")
+    expect(categoryBadge).toBeInTheDocument()
+    expect(categoryBadge.parentElement?.className).toContain("bg-background/90")
     expect(screen.getByText(/2027-01-18/)).toBeInTheDocument()
     expect(screen.getByText(/09:00 AM/)).toBeInTheDocument()
     expect(screen.getByText("Innovation Commons, Hall A")).toBeInTheDocument()

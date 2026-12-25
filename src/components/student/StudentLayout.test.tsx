@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { User } from "@supabase/supabase-js"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AuthContextValue } from "@/context/AuthContext"
@@ -156,6 +157,7 @@ describe("StudentLayout", () => {
 
   it("applies optimistic RSVP, blocks double-tap while pending, and rolls back on API failure", async () => {
     let rejectToggle!: (err: Error) => void
+    const toastErrorSpy = vi.spyOn(toast, "error")
     const toggleSpy = vi.spyOn(api, "toggleRsvp").mockImplementation(
       () =>
         new Promise((_, reject) => {
@@ -182,5 +184,96 @@ describe("StudentLayout", () => {
     })
     expect(screen.getByTestId("probe-rsvp-count")).toHaveTextContent("10")
     expect(screen.getByTestId("probe-rsvp-state")).toHaveTextContent("open")
+    expect(toastErrorSpy).toHaveBeenCalledWith("Capacity reached")
+  })
+
+  it("blocks full events client-side before calling toggleRsvp", async () => {
+    vi.spyOn(api, "getEvents").mockResolvedValue([
+      {
+        ...SAMPLE_EVENTS[0],
+        max_capacity: 10,
+        rsvp_count: 10,
+        is_rsvped: false,
+      },
+    ])
+    const toggleSpy = vi.spyOn(api, "toggleRsvp")
+    const toastErrorSpy = vi.spyOn(toast, "error")
+
+    renderLayout()
+    await screen.findByTestId("probe-rsvp-count")
+
+    fireEvent.click(screen.getByRole("button", { name: /trigger rsvp/i }))
+    expect(toggleSpy).not.toHaveBeenCalled()
+    expect(toastErrorSpy).toHaveBeenCalledWith(
+      "This event is already at full capacity."
+    )
+  })
+
+  it("keeps push setup retryable when permission is granted without saved subscription and enables only after persistence succeeds", async () => {
+    const requestPermission = vi.fn().mockResolvedValue("granted")
+    vi.stubGlobal("Notification", {
+      permission: "default",
+      requestPermission,
+    })
+
+    const saveSpy = vi
+      .spyOn(api, "savePushSubscription")
+      .mockRejectedValueOnce(new Error("Push backend offline"))
+      .mockResolvedValueOnce(undefined)
+    const toastErrorSpy = vi.spyOn(toast, "error")
+    const toastSuccessSpy = vi.spyOn(toast, "success")
+
+    renderLayout()
+    await screen.findByTestId("probe-rsvp-count")
+
+    fireEvent.click(screen.getByRole("button", { name: /profile\/alerts/i }))
+    fireEvent.click(
+      await screen.findByRole("button", { name: /enable push alerts/i })
+    )
+
+    await waitFor(() => {
+      expect(toastErrorSpy).toHaveBeenCalledWith("Push backend offline")
+    })
+    expect(screen.queryByText("Enabled")).not.toBeInTheDocument()
+    const retryBtn = screen.getByRole("button", {
+      name: /retry push setup/i,
+    })
+    expect(retryBtn).toBeInTheDocument()
+
+    fireEvent.click(retryBtn)
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(2)
+      expect(toastSuccessSpy).toHaveBeenCalledWith(
+        "Campus push alerts enabled."
+      )
+    })
+    expect(screen.getByText("Enabled")).toBeInTheDocument()
+  })
+
+  it("does not mark push alerts Enabled in live mode when permission is granted without service worker subscription", async () => {
+    vi.stubEnv("VITE_USE_MOCK", "false")
+    vi.stubGlobal("Notification", {
+      permission: "granted",
+      requestPermission: vi.fn().mockResolvedValue("granted"),
+    })
+    const saveSpy = vi.spyOn(api, "savePushSubscription")
+    const toastInfoSpy = vi.spyOn(toast, "info")
+
+    renderLayout()
+    await screen.findByTestId("probe-rsvp-count")
+
+    fireEvent.click(screen.getByRole("button", { name: /profile\/alerts/i }))
+    expect(screen.queryByText("Enabled")).not.toBeInTheDocument()
+
+    const retryBtn = screen.getByRole("button", { name: /retry push setup/i })
+    fireEvent.click(retryBtn)
+
+    await waitFor(() => {
+      expect(toastInfoSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/push subscription is unavailable/i)
+      )
+    })
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(screen.queryByText("Enabled")).not.toBeInTheDocument()
   })
 })

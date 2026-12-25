@@ -125,16 +125,16 @@ export function StudentFeed() {
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search events, organizers, or locations..."
               aria-label="Search campus events"
-              className="h-11 rounded-xl bg-background pr-10 pl-10 text-sm shadow-xs"
+              className="h-11 rounded-xl bg-background pr-11 pl-10 text-sm shadow-xs [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
             />
             {searchQuery.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-3 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <X className="size-3.5" aria-hidden="true" />
+                <X className="size-4" aria-hidden="true" />
               </button>
             ) : null}
           </div>

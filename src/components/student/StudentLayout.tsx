@@ -36,7 +36,11 @@ import { getEvents, savePushSubscription, toggleRsvp } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { CampusEvent } from "@/types"
 
-type PushAlertState = "unsupported" | "default" | "granted" | "denied"
+type NotificationPermissionState =
+  "unsupported" | "default" | "granted" | "denied"
+
+type PushAlertState =
+  "unsupported" | "default" | "setup_needed" | "enabled" | "denied"
 
 /** Shared campus events and optimistic RSVP actions provided by StudentLayout. */
 export interface StudentOutletContext {
@@ -53,7 +57,7 @@ export function useStudentEvents(): StudentOutletContext {
   return useOutletContext<StudentOutletContext>()
 }
 
-function getInitialPushState(): PushAlertState {
+function getInitialPushPermission(): NotificationPermissionState {
   if (typeof Notification === "undefined") {
     return "unsupported"
   }
@@ -66,13 +70,21 @@ function getPushStatusCopy(state: PushAlertState): {
   badgeClass: string
 } {
   switch (state) {
-    case "granted":
+    case "enabled":
       return {
         label: "Enabled",
         description:
           "You will receive reminders and venue updates for campus events.",
         badgeClass:
           "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+      }
+    case "setup_needed":
+      return {
+        label: "Setup Needed",
+        description:
+          "Permission was granted, but your device push subscription is incomplete. Retry setup to save your alert subscription.",
+        badgeClass:
+          "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
       }
     case "denied":
       return {
@@ -124,12 +136,40 @@ export function StudentLayout() {
     Record<string, boolean>
   >({})
   const [profileDialogOpen, setProfileDialogOpen] = useState(false)
-  const [pushState, setPushState] =
-    useState<PushAlertState>(getInitialPushState)
+  const [notificationPermission, setNotificationPermission] =
+    useState<NotificationPermissionState>(getInitialPushPermission)
+  const [pushSubscribed, setPushSubscribed] = useState(false)
   const [subscribingPush, setSubscribingPush] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
 
   const pendingEventIdsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted" ||
+      !("serviceWorker" in navigator)
+    ) {
+      return
+    }
+
+    let cancelled = false
+    void (async () => {
+      try {
+        const registration = await navigator.serviceWorker.getRegistration()
+        const existing = await registration?.pushManager?.getSubscription()
+        if (!cancelled && existing) {
+          setPushSubscribed(true)
+        }
+      } catch {
+        // Ignore service worker lookup errors; user can re-attempt setup cleanly.
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -257,7 +297,8 @@ export function StudentLayout() {
 
   const handleEnablePush = useCallback(async () => {
     if (typeof Notification === "undefined") {
-      setPushState("unsupported")
+      setNotificationPermission("unsupported")
+      setPushSubscribed(false)
       toast.info("Push alerts are not available in this browser.")
       return
     }
@@ -265,9 +306,10 @@ export function StudentLayout() {
     setSubscribingPush(true)
     try {
       const permission = await Notification.requestPermission()
-      setPushState(permission)
+      setNotificationPermission(permission)
 
       if (permission !== "granted") {
+        setPushSubscribed(false)
         toast.info(
           permission === "denied"
             ? "Notifications were blocked. Update browser site settings to enable them."
@@ -302,12 +344,19 @@ export function StudentLayout() {
         }
       }
 
-      if (subscriptionPayload) {
-        await savePushSubscription(subscriptionPayload)
+      if (!subscriptionPayload) {
+        setPushSubscribed(false)
+        toast.info(
+          "Notification permission was granted, but a push subscription is unavailable in this environment."
+        )
+        return
       }
 
+      await savePushSubscription(subscriptionPayload)
+      setPushSubscribed(true)
       toast.success("Campus push alerts enabled.")
     } catch (err) {
+      setPushSubscribed(false)
       toast.error(
         err instanceof Error
           ? err.message
@@ -344,7 +393,25 @@ export function StudentLayout() {
     [events]
   )
 
+  const pushState: PushAlertState =
+    notificationPermission === "unsupported"
+      ? "unsupported"
+      : notificationPermission === "denied"
+        ? "denied"
+        : notificationPermission === "granted"
+          ? pushSubscribed
+            ? "enabled"
+            : "setup_needed"
+          : "default"
+
   const pushCopy = getPushStatusCopy(pushState)
+
+  const handleProfileDialogOpenChange = useCallback((open: boolean) => {
+    if (open) {
+      setNotificationPermission(getInitialPushPermission())
+    }
+    setProfileDialogOpen(open)
+  }, [])
 
   const outletContext = useMemo<StudentOutletContext>(
     () => ({
@@ -427,10 +494,10 @@ export function StudentLayout() {
               size="icon"
               aria-label="Notifications and profile"
               title={`Notifications: ${pushCopy.label}`}
-              onClick={() => setProfileDialogOpen(true)}
+              onClick={() => handleProfileDialogOpenChange(true)}
               className="relative"
             >
-              {pushState === "granted" ? (
+              {pushState === "enabled" ? (
                 <BellRing
                   className="size-4 text-emerald-600"
                   aria-hidden="true"
@@ -446,11 +513,11 @@ export function StudentLayout() {
               <span
                 className={cn(
                   "absolute top-1.5 right-1.5 size-2 rounded-full",
-                  pushState === "granted"
+                  pushState === "enabled"
                     ? "bg-emerald-500"
                     : pushState === "denied"
                       ? "bg-rose-500"
-                      : pushState === "default"
+                      : pushState === "default" || pushState === "setup_needed"
                         ? "bg-amber-500"
                         : "bg-muted-foreground/40"
                 )}
@@ -546,7 +613,7 @@ export function StudentLayout() {
 
           <button
             type="button"
-            onClick={() => setProfileDialogOpen(true)}
+            onClick={() => handleProfileDialogOpenChange(true)}
             className="flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             <UserRound className="size-4" aria-hidden="true" />
@@ -556,7 +623,10 @@ export function StudentLayout() {
       </nav>
 
       {/* Shared Profile & Push Alerts Dialog */}
-      <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
+      <Dialog
+        open={profileDialogOpen}
+        onOpenChange={handleProfileDialogOpenChange}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Student Profile & Alerts</DialogTitle>
@@ -620,7 +690,7 @@ export function StudentLayout() {
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                 {pushCopy.description}
               </p>
-              {pushState === "default" ? (
+              {pushState === "default" || pushState === "setup_needed" ? (
                 <Button
                   type="button"
                   size="sm"
@@ -636,7 +706,11 @@ export function StudentLayout() {
                   ) : (
                     <BellRing className="size-3.5" aria-hidden="true" />
                   )}
-                  <span>Enable Push Alerts</span>
+                  <span>
+                    {pushState === "setup_needed"
+                      ? "Retry Push Setup"
+                      : "Enable Push Alerts"}
+                  </span>
                 </Button>
               ) : null}
             </div>

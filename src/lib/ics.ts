@@ -15,7 +15,9 @@ export function parseEventDateTime(
   let hours = 9
   let minutes = 0
 
-  const time12Match = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(timeStr.trim())
+  const time12Match = /^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i.exec(
+    timeStr.trim()
+  )
   if (time12Match) {
     const rawHours = Number(time12Match[1])
     minutes = Number(time12Match[2])
@@ -26,7 +28,7 @@ export function parseEventDateTime(
       hours = rawHours === 12 ? 12 : rawHours + 12
     }
   } else {
-    const time24Match = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim())
+    const time24Match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(timeStr.trim())
     if (time24Match) {
       hours = Math.min(23, Math.max(0, Number(time24Match[1])))
       minutes = Math.min(59, Math.max(0, Number(time24Match[2])))
@@ -115,6 +117,9 @@ export function downloadEventIcs(event: CampusEvent): void {
     link.click()
   } finally {
     link.remove()
-    URL.revokeObjectURL(url)
+    // Defer URL revocation slightly so slower mobile/Safari browsers finish starting the download.
+    setTimeout(() => {
+      URL.revokeObjectURL(url)
+    }, 1000)
   }
 }

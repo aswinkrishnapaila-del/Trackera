@@ -55,15 +55,17 @@ export function EventCard({
           />
 
           <div className="absolute top-3 left-3 flex items-center gap-1.5">
-            <Badge
-              variant="outline"
-              className={cn(
-                "border bg-background/90 font-semibold backdrop-blur-md",
-                getCategoryBadgeClass(event.category)
-              )}
-            >
-              {event.category}
-            </Badge>
+            <span className="inline-flex rounded-full bg-background/90 shadow-xs backdrop-blur-md">
+              <Badge
+                variant="outline"
+                className={cn(
+                  "border font-semibold",
+                  getCategoryBadgeClass(event.category)
+                )}
+              >
+                {event.category}
+              </Badge>
+            </span>
           </div>
 
           {isRsvped ? (

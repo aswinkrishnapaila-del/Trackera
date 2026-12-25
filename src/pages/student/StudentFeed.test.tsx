@@ -111,10 +111,16 @@ describe("StudentFeed", () => {
     const search = screen.getByPlaceholderText(
       /search events, organizers, or locations/i
     )
+    expect(search.className).toContain(
+      "[&::-webkit-search-cancel-button]:hidden"
+    )
 
     fireEvent.change(search, { target: { value: "HackCampus" } })
     expect(screen.getByText("HackCampus 2027")).toBeInTheDocument()
     expect(screen.queryByText("Rhythm & Roots Night")).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /clear search/i }))
+    expect(screen.getByText("Rhythm & Roots Night")).toBeInTheDocument()
 
     fireEvent.change(search, { target: { value: "Cultural Arts" } })
     expect(screen.getByText("Rhythm & Roots Night")).toBeInTheDocument()
