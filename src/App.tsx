@@ -8,6 +8,7 @@ import {
 } from "react-router-dom"
 
 import { ProtectedRoute } from "@/components/ProtectedRoute"
+import { StudentLayout } from "@/components/student/StudentLayout"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -19,6 +20,8 @@ import {
 import { Toaster } from "@/components/ui/sonner"
 import { AuthProvider, useAuth } from "@/context/AuthContext"
 import { AuthPage } from "@/pages/AuthPage"
+import { MyEvents } from "@/pages/student/MyEvents"
+import { StudentFeed } from "@/pages/student/StudentFeed"
 import type { UserRole } from "@/types"
 
 function RootRedirect() {
@@ -132,17 +135,17 @@ export function AppRoutes() {
       <Route path="/" element={<RootRedirect />} />
       <Route path="/login" element={<AuthPage />} />
       <Route
-        path="/student/*"
+        path="/student"
         element={
           <ProtectedRoute allowedRole="student">
-            <RolePortalPlaceholder
-              role="student"
-              title="Student Portal"
-              description="Student events feed and RSVP workspace will live here."
-            />
+            <StudentLayout />
           </ProtectedRoute>
         }
-      />
+      >
+        <Route index element={<StudentFeed />} />
+        <Route path="my-events" element={<MyEvents />} />
+        <Route path="*" element={<Navigate to="/student" replace />} />
+      </Route>
       <Route
         path="/admin/*"
         element={
