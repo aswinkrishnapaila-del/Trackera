@@ -32,12 +32,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useAuth } from "@/context/AuthContext"
-import { getEvents, savePushSubscription, toggleRsvp } from "@/lib/api"
+import {
+  usePushNotifications,
+  type PushPermissionState,
+} from "@/hooks/usePushNotifications"
+import { getEvents, toggleRsvp } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { CampusEvent } from "@/types"
-
-type NotificationPermissionState =
-  "unsupported" | "default" | "granted" | "denied"
 
 type PushAlertState =
   "unsupported" | "default" | "setup_needed" | "enabled" | "denied"
@@ -57,11 +58,20 @@ export function useStudentEvents(): StudentOutletContext {
   return useOutletContext<StudentOutletContext>()
 }
 
-function getInitialPushPermission(): NotificationPermissionState {
-  if (typeof Notification === "undefined") {
+function derivePushAlertState(
+  permission: PushPermissionState,
+  isSubscribed: boolean
+): PushAlertState {
+  if (permission === "unsupported") {
     return "unsupported"
   }
-  return Notification.permission
+  if (permission === "denied") {
+    return "denied"
+  }
+  if (permission === "granted") {
+    return isSubscribed ? "enabled" : "setup_needed"
+  }
+  return "default"
 }
 
 function getPushStatusCopy(state: PushAlertState): {
@@ -112,22 +122,19 @@ function getPushStatusCopy(state: PushAlertState): {
   }
 }
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4)
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/")
-  const rawData = window.atob(base64)
-  const buffer = new ArrayBuffer(rawData.length)
-  const outputArray = new Uint8Array(buffer)
-  for (let i = 0; i < rawData.length; i += 1) {
-    outputArray[i] = rawData.charCodeAt(i)
-  }
-  return outputArray
-}
-
 /** Responsive mobile-first PWA shell for the Student Portal (`/student/*`). */
 export function StudentLayout() {
   const { profile, signOut, switchMockRole } = useAuth()
   const navigate = useNavigate()
+
+  const {
+    permission: notificationPermission,
+    isSubscribed: pushSubscribed,
+    isLoading: subscribingPush,
+    subscribeToPush: handleEnablePush,
+    sendTestLocalNotification,
+    syncState: syncPushState,
+  } = usePushNotifications(profile?.id)
 
   const [events, setEvents] = useState<CampusEvent[]>([])
   const [loading, setLoading] = useState(true)
@@ -136,40 +143,9 @@ export function StudentLayout() {
     Record<string, boolean>
   >({})
   const [profileDialogOpen, setProfileDialogOpen] = useState(false)
-  const [notificationPermission, setNotificationPermission] =
-    useState<NotificationPermissionState>(getInitialPushPermission)
-  const [pushSubscribed, setPushSubscribed] = useState(false)
-  const [subscribingPush, setSubscribingPush] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
 
   const pendingEventIdsRef = useRef<Set<string>>(new Set())
-
-  useEffect(() => {
-    if (
-      typeof Notification === "undefined" ||
-      Notification.permission !== "granted" ||
-      !("serviceWorker" in navigator)
-    ) {
-      return
-    }
-
-    let cancelled = false
-    void (async () => {
-      try {
-        const registration = await navigator.serviceWorker.getRegistration()
-        const existing = await registration?.pushManager?.getSubscription()
-        if (!cancelled && existing) {
-          setPushSubscribed(true)
-        }
-      } catch {
-        // Ignore service worker lookup errors; user can re-attempt setup cleanly.
-      }
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -293,80 +269,6 @@ export function StudentLayout() {
     }
   }, [])
 
-  const profileId = profile?.id
-
-  const handleEnablePush = useCallback(async () => {
-    if (typeof Notification === "undefined") {
-      setNotificationPermission("unsupported")
-      setPushSubscribed(false)
-      toast.info("Push alerts are not available in this browser.")
-      return
-    }
-
-    setSubscribingPush(true)
-    try {
-      const permission = await Notification.requestPermission()
-      setNotificationPermission(permission)
-
-      if (permission !== "granted") {
-        setPushSubscribed(false)
-        toast.info(
-          permission === "denied"
-            ? "Notifications were blocked. Update browser site settings to enable them."
-            : "Notification permission was dismissed."
-        )
-        return
-      }
-
-      let subscriptionPayload: PushSubscriptionJSON | null = null
-      if ("serviceWorker" in navigator) {
-        const registration = await navigator.serviceWorker.getRegistration()
-        if (registration?.pushManager) {
-          const existing = await registration.pushManager.getSubscription()
-          if (existing) {
-            subscriptionPayload = existing.toJSON()
-          } else {
-            const vapidKey = import.meta.env.VITE_VAPID_PUBLIC_KEY
-            if (vapidKey && !vapidKey.startsWith("placeholder")) {
-              const created = await registration.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: urlBase64ToUint8Array(vapidKey),
-              })
-              subscriptionPayload = created.toJSON()
-            }
-          }
-        }
-      }
-
-      if (!subscriptionPayload && import.meta.env.VITE_USE_MOCK === "true") {
-        subscriptionPayload = {
-          endpoint: `https://mock.push.trackera.local/${profileId ?? "student"}`,
-        }
-      }
-
-      if (!subscriptionPayload) {
-        setPushSubscribed(false)
-        toast.info(
-          "Notification permission was granted, but a push subscription is unavailable in this environment."
-        )
-        return
-      }
-
-      await savePushSubscription(subscriptionPayload)
-      setPushSubscribed(true)
-      toast.success("Campus push alerts enabled.")
-    } catch (err) {
-      setPushSubscribed(false)
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : "Unable to enable push notifications."
-      )
-    } finally {
-      setSubscribingPush(false)
-    }
-  }, [profileId])
-
   const handleLogout = useCallback(async () => {
     setLoggingOut(true)
     try {
@@ -393,25 +295,19 @@ export function StudentLayout() {
     [events]
   )
 
-  const pushState: PushAlertState =
-    notificationPermission === "unsupported"
-      ? "unsupported"
-      : notificationPermission === "denied"
-        ? "denied"
-        : notificationPermission === "granted"
-          ? pushSubscribed
-            ? "enabled"
-            : "setup_needed"
-          : "default"
+  const pushState = derivePushAlertState(notificationPermission, pushSubscribed)
 
   const pushCopy = getPushStatusCopy(pushState)
 
-  const handleProfileDialogOpenChange = useCallback((open: boolean) => {
-    if (open) {
-      setNotificationPermission(getInitialPushPermission())
-    }
-    setProfileDialogOpen(open)
-  }, [])
+  const handleProfileDialogOpenChange = useCallback(
+    (open: boolean) => {
+      if (open) {
+        syncPushState()
+      }
+      setProfileDialogOpen(open)
+    },
+    [syncPushState]
+  )
 
   const outletContext = useMemo<StudentOutletContext>(
     () => ({
@@ -711,6 +607,20 @@ export function StudentLayout() {
                       ? "Retry Push Setup"
                       : "Enable Push Alerts"}
                   </span>
+                </Button>
+              ) : null}
+              {import.meta.env.VITE_USE_MOCK === "true" &&
+              pushState !== "unsupported" &&
+              pushState !== "denied" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void sendTestLocalNotification()}
+                  className="mt-2 w-full gap-1.5"
+                >
+                  <Bell className="size-3.5" aria-hidden="true" />
+                  <span>Send Test Notification</span>
                 </Button>
               ) : null}
             </div>
