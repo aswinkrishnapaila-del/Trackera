@@ -1,7 +1,14 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { StudentOutletContext } from "@/components/student/StudentLayout"
+import * as api from "@/lib/api"
 import { StudentFeed } from "@/pages/student/StudentFeed"
 import type { CampusEvent } from "@/types"
 
@@ -72,7 +79,14 @@ function makeContext(
 
 describe("StudentFeed", () => {
   beforeEach(() => {
+    sessionStorage.clear()
     mockUseStudentEvents.mockReturnValue(makeContext())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
   })
 
   it("renders loading skeletons while events are loading", () => {
@@ -172,5 +186,50 @@ describe("StudentFeed", () => {
     expect(
       within(dialog).getByText(/24-hour civic tech sprint/i)
     ).toBeInTheDocument()
+  })
+
+  it("renders NotificationBanner at top of StudentFeed when supported and subscribes cleanly on click", async () => {
+    vi.stubEnv("VITE_USE_MOCK", "true")
+    vi.stubEnv("VITE_VAPID_PUBLIC_KEY", "placeholder-vapid-public-key")
+
+    const requestPermission = vi.fn().mockResolvedValue("granted")
+    const registration = {
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue(null),
+        subscribe: vi.fn(),
+      },
+      showNotification: vi.fn().mockResolvedValue(undefined),
+    }
+
+    vi.stubGlobal("Notification", {
+      permission: "default",
+      requestPermission,
+    })
+    vi.stubGlobal("PushManager", function PushManager() {})
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        getRegistration: vi.fn().mockResolvedValue(registration),
+        ready: Promise.resolve(registration),
+      },
+    })
+    const saveSpy = vi
+      .spyOn(api, "savePushSubscription")
+      .mockResolvedValue(undefined)
+
+    render(<StudentFeed />)
+
+    const enableBtn = screen.getByRole("button", {
+      name: /enable event alerts/i,
+    })
+    expect(enableBtn).toBeInTheDocument()
+
+    fireEvent.click(enableBtn)
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(
+      screen.queryByRole("button", { name: /enable event alerts/i })
+    ).not.toBeInTheDocument()
   })
 })

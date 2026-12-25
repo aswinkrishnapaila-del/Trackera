@@ -3,6 +3,7 @@ import { CalendarSearch, RotateCcw, Search, Sparkles, X } from "lucide-react"
 
 import { EventCard } from "@/components/student/EventCard"
 import { EventDetailModal } from "@/components/student/EventDetailModal"
+import { NotificationBanner } from "@/components/student/NotificationBanner"
 import { useStudentEvents } from "@/components/student/StudentLayout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -98,6 +99,8 @@ export function StudentFeed() {
 
   return (
     <div className="space-y-6">
+      <NotificationBanner />
+
       <section className="space-y-4">
         <div className="flex flex-col gap-1">
           <div className="inline-flex w-fit items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-0.5 text-xs font-medium text-primary">
