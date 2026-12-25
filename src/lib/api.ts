@@ -13,7 +13,6 @@ import {
   createInitialMockState,
   type MockStoreState,
 } from "@/lib/mockData"
-import { supabase } from "@/lib/supabase"
 
 const MOCK_LATENCY_MS = 300
 
@@ -85,9 +84,13 @@ function getApiBaseUrl(): string {
 }
 
 async function getAccessToken(requireAuth: boolean): Promise<string | null> {
+  const { supabase } = await import("@/lib/supabase")
   const { data, error } = await supabase.auth.getSession()
   if (error) {
-    throw new ApiError(error.message, 401)
+    if (requireAuth) {
+      throw new ApiError(error.message, 401)
+    }
+    return null
   }
 
   const token = data.session?.access_token ?? null
@@ -131,12 +134,14 @@ interface RequestOptions {
   method: "GET" | "POST" | "PUT" | "DELETE"
   body?: unknown
   requireAuth?: boolean
+  allowEmpty?: boolean
 }
 
 async function requestApi<T>(
   path: string,
   options: RequestOptions
 ): Promise<T> {
+  const baseUrl = getApiBaseUrl()
   const token = await getAccessToken(options.requireAuth ?? true)
   const headers = new Headers()
 
@@ -147,26 +152,52 @@ async function requestApi<T>(
     headers.set("Content-Type", "application/json")
   }
 
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    method: options.method,
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  })
+  let response: Response
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      method: options.method,
+      headers,
+      body:
+        options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    })
+  } catch (error) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : "Network request failed."
+    throw new ApiError(message, 0)
+  }
 
   if (!response.ok) {
     throw new ApiError(await parseErrorMessage(response), response.status)
   }
 
   if (response.status === 204) {
-    return undefined as T
+    if (options.allowEmpty) {
+      return undefined as T
+    }
+    throw new ApiError(
+      "Unexpected empty response from server.",
+      response.status
+    )
   }
 
   const text = await response.text()
   if (!text.trim()) {
-    return undefined as T
+    if (options.allowEmpty) {
+      return undefined as T
+    }
+    throw new ApiError(
+      "Unexpected empty response from server.",
+      response.status
+    )
   }
 
-  return JSON.parse(text) as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new ApiError("Invalid JSON response from server.", response.status)
+  }
 }
 
 function assertNonEmptyId(value: string, label = "ID"): string {
@@ -316,6 +347,7 @@ export async function deleteEvent(id: string): Promise<void> {
     await requestApi<void>(`/events/${encodeURIComponent(safeId)}`, {
       method: "DELETE",
       requireAuth: true,
+      allowEmpty: true,
     })
     return
   }
@@ -341,6 +373,7 @@ export async function toggleRsvp(
         {
           method: "DELETE",
           requireAuth: true,
+          allowEmpty: true,
         }
       )
       return {
@@ -358,6 +391,7 @@ export async function toggleRsvp(
         method: "POST",
         body: { event_id: safeEventId },
         requireAuth: true,
+        allowEmpty: true,
       }
     )
     return {
@@ -464,6 +498,7 @@ export async function savePushSubscription(
       method: "POST",
       body: sub,
       requireAuth: true,
+      allowEmpty: true,
     })
     return
   }

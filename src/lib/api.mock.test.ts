@@ -16,6 +16,8 @@ describe("api (mock mode)", () => {
     vi.useFakeTimers()
     vi.resetModules()
     vi.stubEnv("VITE_USE_MOCK", "true")
+    vi.stubEnv("VITE_SUPABASE_URL", "")
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "")
   })
 
   afterEach(() => {
@@ -140,6 +142,12 @@ describe("api (mock mode)", () => {
     ).rejects.toMatchObject({ status: 404 })
     await vi.advanceTimersByTimeAsync(300)
     await attendeesAssertion
+
+    const rsvpAssertion = expect(
+      api.toggleRsvp("missing-id", false)
+    ).rejects.toMatchObject({ status: 404 })
+    await vi.advanceTimersByTimeAsync(300)
+    await rsvpAssertion
   })
 
   it("toggles RSVP on and off and keeps rsvp_count and attendees synchronized", async () => {
@@ -204,6 +212,13 @@ describe("api (mock mode)", () => {
     )
     expect(unchanged.rsvp_count).toBe(fullEvent.rsvp_count)
     expect(unchanged.is_rsvped).toBe(false)
+
+    const attendeesAfter = await resolveWithMockLatency(
+      api.getEventAttendees("evt-sports-cup")
+    )
+    expect(
+      attendeesAfter.some((a) => a.student_id === MOCK_CURRENT_STUDENT.id)
+    ).toBe(false)
   })
 
   it("saves push subscriptions and dispatches push broadcasts with validation", async () => {
