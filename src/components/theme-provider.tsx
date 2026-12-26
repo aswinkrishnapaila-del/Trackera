@@ -218,6 +218,10 @@ export function ThemeProvider({
   )
 }
 
+export const useOptionalTheme = () => {
+  return React.useContext(ThemeProviderContext)
+}
+
 export const useTheme = () => {
   const context = React.useContext(ThemeProviderContext)
 
